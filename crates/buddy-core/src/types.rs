@@ -53,6 +53,36 @@ pub enum Category {
     Other,
 }
 
+/// How a download is carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// A plain file over HTTP, split into segments.
+    #[default]
+    Http,
+    /// An HLS or DASH stream, downloaded segment by segment.
+    Stream,
+    /// A page handled by yt-dlp.
+    Media,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Http => "http",
+            Kind::Stream => "stream",
+            Kind::Media => "media",
+        }
+    }
+    pub fn parse(s: &str) -> Kind {
+        match s {
+            "stream" => Kind::Stream,
+            "media" => Kind::Media,
+            _ => Kind::Http,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HashAlgo {
@@ -126,6 +156,11 @@ pub struct DownloadRecord {
     pub headers: Vec<(String, String)>,
     #[serde(default)]
     pub source: Option<String>,
+    #[serde(default)]
+    pub kind: Kind,
+    /// What a Stream or Media download needs besides the url (quality, format...). JSON.
+    #[serde(default)]
+    pub spec: Option<serde_json::Value>,
 }
 
 /// What the UI receives.
@@ -154,6 +189,11 @@ pub struct DownloadView {
     pub created_at: i64,
     pub completed_at: Option<i64>,
     pub source: Option<String>,
+    pub kind: Kind,
+    /// "Merging...", "Converting..." while a media download finishes.
+    pub stage: Option<String>,
+    pub thumbnail: Option<String>,
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +226,9 @@ pub struct AddRequest {
     pub source: Option<String>,
     /// Hex checksum the finished file must match (algorithm is detected from its length).
     pub checksum: Option<String>,
+    /// A stream or media download: `spec` says what to fetch.
+    pub kind: Kind,
+    pub spec: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -193,6 +236,11 @@ pub struct AddRequest {
 pub struct ProgressItem {
     pub id: DownloadId,
     pub downloaded: u64,
+    /// Streams and media only: the estimated total size, which sharpens as it goes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
     pub speed: u64,
     pub eta_secs: Option<u64>,
     pub connections_active: u8,

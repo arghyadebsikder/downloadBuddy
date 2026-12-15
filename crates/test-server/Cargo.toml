@@ -9,3 +9,5 @@ tokio = { workspace = true }
 futures-util = { workspace = true }
 sha2 = "0.10"
 base64 = "0.22"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }

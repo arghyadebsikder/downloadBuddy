@@ -78,6 +78,8 @@ pub enum TaskMsg {
     Verifying(DownloadId, f32),
     Notice(DownloadId, String),
     Exit(DownloadId, Outcome),
+    /// A stream or media task started working.
+    Running(DownloadId),
     Online,
 }
 

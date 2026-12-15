@@ -53,6 +53,9 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if v < 1 {
         c.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;"))?;
     }
+    if v < 2 {
+        c.execute_batch("BEGIN; ALTER TABLE downloads ADD COLUMN kind TEXT NOT NULL DEFAULT 'http'; ALTER TABLE downloads ADD COLUMN spec TEXT; PRAGMA user_version = 2; COMMIT;")?;
+    }
     Ok(())
 }
 
@@ -144,15 +147,16 @@ impl Store {
 fn save(c: &Connection, r: &DownloadRecord) -> rusqlite::Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute(
-        "INSERT OR REPLACE INTO downloads (id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)",
+        "INSERT OR REPLACE INTO downloads (id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source,kind,spec)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
         params![
             r.id.to_string(), r.url, r.final_url, serde_json::to_string(&r.headers).unwrap(), r.file_name, r.dir.to_string_lossy(),
             serde_json::to_value(r.category).unwrap().as_str(), r.size.map(|s| s as i64), r.ranges, r.etag, r.last_modified, r.mime,
             r.connections, r.speed_limit.map(|s| s as i64), r.state.as_str(), r.error.as_ref().map(|e| &e.code), r.error.as_ref().map(|e| &e.message),
             r.wait_reason.map(|w| serde_json::to_value(w).unwrap().as_str().unwrap().to_string()), r.attempts, r.next_retry_at,
             r.checksum.as_ref().map(|c| serde_json::to_value(c.algo).unwrap().as_str().unwrap().to_string()), r.checksum.as_ref().map(|c| &c.hex),
-            r.checksum_actual, r.queue_pos, r.created_at, r.completed_at, r.source
+            r.checksum_actual, r.queue_pos, r.created_at, r.completed_at, r.source,
+            r.kind.as_str(), r.spec.as_ref().map(|v| v.to_string())
         ],
     )?;
     tx.execute(
@@ -209,7 +213,7 @@ fn get_log(c: &Connection, id: DownloadId) -> rusqlite::Result<Vec<LogLine>> {
 }
 
 fn load_all(c: &Connection) -> rusqlite::Result<Vec<DownloadRecord>> {
-    let mut st = c.prepare("SELECT id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source FROM downloads ORDER BY created_at, queue_pos")?;
+    let mut st = c.prepare("SELECT id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source,kind,spec FROM downloads ORDER BY created_at, queue_pos")?;
     let mut recs: Vec<DownloadRecord> = st
         .query_map([], |r| {
             fn enum_of<T: serde::de::DeserializeOwned>(s: Option<String>) -> Option<T> {
@@ -254,6 +258,10 @@ fn load_all(c: &Connection) -> rusqlite::Result<Vec<DownloadRecord>> {
                 created_at: r.get(24)?,
                 completed_at: r.get(25)?,
                 source: r.get(26)?,
+                kind: Kind::parse(&r.get::<_, String>(27)?),
+                spec: r
+                    .get::<_, Option<String>>(28)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -345,6 +353,8 @@ mod tests {
             completed_at: None,
             headers: vec![("Cookie".into(), "a=b".into())],
             source: Some("manual".into()),
+            kind: Kind::Http,
+            spec: None,
         }
     }
 

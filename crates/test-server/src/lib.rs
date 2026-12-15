@@ -1,5 +1,7 @@
 //! Local HTTP server that serves deterministic files and misbehaves on demand.
 //! See the build guide, "The test server". Used by every version's tests.
+pub mod streams;
+
 use axum::{
     body::Body,
     extract::{Path, Query, State},
@@ -29,6 +31,7 @@ pub async fn serve(addr: SocketAddr) -> SocketAddr {
         .route("/file/{size}", get(file))
         .route("/redirect/{n}/{*rest}", get(redirect))
         .route("/secret/{size}", get(secret))
+        .route("/sums/{size}", get(sums))
         .route(
             "/post-only/{size}",
             get(|| async { StatusCode::METHOD_NOT_ALLOWED }).post(post_file),
@@ -37,7 +40,8 @@ pub async fn serve(addr: SocketAddr) -> SocketAddr {
             "/page",
             get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<html>hi</html>") }),
         )
-        .with_state(st);
+        .with_state(st)
+        .merge(streams::router());
     let l = tokio::net::TcpListener::bind(addr).await.unwrap();
     let bound = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
@@ -90,6 +94,27 @@ async fn secret(State(st): State<Arc<St>>, p: Path<u64>, q: Q, h: HeaderMap, uri
         return StatusCode::FORBIDDEN.into_response();
     }
     file(State(st), p, q, h, uri).await
+}
+
+/// A checksum list for `/file/{size}?seed=`: "<sha256>  <name>". `?bad` sends a wrong hash.
+async fn sums(Path(size): Path<u64>, Query(q): Q) -> String {
+    use sha2::{Digest, Sha256};
+    let seed: u64 = q.get("seed").and_then(|s| s.parse().ok()).unwrap_or(1);
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut off = 0;
+    while off < size {
+        let n = (size - off).min(1 << 20) as usize;
+        fill(seed, 0, off, &mut buf[..n]);
+        h.update(&buf[..n]);
+        off += n as u64;
+    }
+    let mut sum = h.finalize().to_vec();
+    if q.contains_key("bad") {
+        sum[0] ^= 0xff;
+    }
+    let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{hex}  tool.bin\n")
 }
 
 /// A download that only works with POST (a form submit): GET is refused.

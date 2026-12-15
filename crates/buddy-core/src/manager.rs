@@ -8,6 +8,8 @@ use crate::progress::{eta, SpeedMeter};
 use crate::retry::{classify, next_delay, ErrorClass};
 use crate::store::Store;
 use crate::types::*;
+use crate::media::ytdlp::{MediaJob, MediaSpec, Tools};
+use crate::stream::{self, Progress, StreamJob, StreamSpec};
 use crate::{category, verify};
 use std::{
     collections::{HashMap, HashSet},
@@ -48,6 +50,8 @@ pub enum Command {
         force: bool,
         reply: oneshot::Sender<Result<RefreshOutcome>>,
     },
+    /// Ends a live recording and keeps what was saved.
+    StopRecording(DownloadId),
     SetConfig(Config),
     List(oneshot::Sender<Vec<DownloadView>>),
     Details(DownloadId, oneshot::Sender<Option<DownloadDetails>>),
@@ -57,6 +61,9 @@ pub enum Command {
 struct Run {
     cancel: CancellationToken,
     ctx: Option<Arc<TaskCtx>>,
+    /// Stream and media downloads report through this instead of `ctx`.
+    prog: Option<Arc<Progress>>,
+    finish: CancellationToken,
 }
 
 struct Entry {
@@ -184,6 +191,11 @@ impl Manager {
             } => {
                 let _ = reply.send(self.on_refresh(id, url, headers, info, force));
             }
+            Command::StopRecording(id) => {
+                if let Some(r) = self.entries.get(&id).and_then(|e| e.run.as_ref()) {
+                    r.finish.cancel();
+                }
+            }
             Command::SetConfig(c) => {
                 self.global_limit.set_rate(c.speed_limit);
                 self.cfg = c;
@@ -206,10 +218,14 @@ impl Manager {
 
     fn on_add(&mut self, req: AddRequest) -> Result<DownloadId> {
         http::check_url(&req.url)?;
-        let dir = req
+        let mut dir = req
             .dir
             .clone()
             .unwrap_or_else(|| self.cfg.download_dir.clone());
+        if req.kind != Kind::Http && req.dir.is_none() && self.cfg.category_folders {
+            let name = req.file_name.as_deref().unwrap_or("");
+            dir = dir.join(category::folder_name(category::category_for(name, None)));
+        }
         std::fs::create_dir_all(&dir)?;
         let file_name = req
             .file_name
@@ -274,6 +290,8 @@ impl Manager {
             completed_at: None,
             headers: req.headers,
             source: req.source,
+            kind: req.kind,
+            spec: req.spec,
         };
         self.insert(rec);
         let v = self.view(&self.entries[&id]);
@@ -376,6 +394,31 @@ impl Manager {
     }
 
     fn delete_files(rec: &DownloadRecord, delete_final: bool) {
+        if rec.kind != Kind::Http && !rec.file_name.is_empty() {
+            // A segment still being written can hold the folder open for a moment: retry.
+            let work = stream::run::work_dir(&rec.dir, &rec.file_name);
+            let _ = std::fs::remove_dir_all(&work);
+            if work.exists() {
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        if std::fs::remove_dir_all(&work).is_ok() {
+                            break;
+                        }
+                    }
+                });
+            }
+            // yt-dlp's leftovers: name.f137.mp4.part, name.mp4.part, name.mp4.ytdl
+            let stem = rec.file_name.rsplit_once('.').map_or(&*rec.file_name, |(s, _)| s);
+            if let Ok(rd) = std::fs::read_dir(&rec.dir) {
+                for f in rd.flatten() {
+                    let n = f.file_name().to_string_lossy().into_owned();
+                    if n.starts_with(&format!("{stem}.")) && (n.ends_with(".part") || n.ends_with(".ytdl")) {
+                        let _ = std::fs::remove_file(f.path());
+                    }
+                }
+            }
+        }
         if !rec.file_name.is_empty() {
             let _ = std::fs::remove_file(rec.dir.join(format!(
                 "{}{}",
@@ -509,6 +552,11 @@ impl Manager {
                 }
                 e.meter.reset(r.segments.iter().map(|s| s.done).sum());
                 if e.rec.state == State::Probing {
+                    self.set_state(id, State::Downloading, None);
+                }
+            }
+            TaskMsg::Running(id) => {
+                if self.entries.get(&id).is_some_and(|e| e.rec.state == State::Probing) {
                     self.set_state(id, State::Downloading, None);
                 }
             }
@@ -767,40 +815,106 @@ impl Manager {
         if e.run.is_some() {
             return;
         }
-        let r = &e.rec;
-        let job = Job {
-            id,
-            url: r.url.clone(),
-            dir: r.dir.clone(),
-            default_dir: r.dir == self.cfg.download_dir,
-            file_name: r.file_name.clone(),
-            size: r.size,
-            etag: r.etag.clone(),
-            segments: r.segments.clone(),
-            connections: r.connections,
-            headers: http::header_map(&r.headers),
-            min_segment: self.cfg.min_segment,
-            user_agent: self.cfg.user_agent.clone(),
-            connect_timeout_s: self.cfg.connect_timeout_s,
-            read_timeout_s: self.cfg.read_timeout_s,
-            verify: self.cfg.verify_files,
-            category_folders: self.cfg.category_folders,
-            checksum: r.checksum.clone(),
-            store: self.store.clone(),
-            global_limit: self.global_limit.clone(),
-            item_limit: e.limiter.clone(),
-        };
         let cancel = CancellationToken::new();
-        e.run = Some(Run {
-            cancel: cancel.clone(),
-            ctx: None,
-        });
-        e.interrupted = false;
+        let finish = CancellationToken::new();
         let tx = self.task_tx.clone();
-        tokio::spawn(async move {
-            let out = run_download(job, tx.clone(), cancel).await;
-            let _ = tx.send(TaskMsg::Exit(id, out));
-        });
+        let r = &e.rec;
+        let limits = vec![self.global_limit.clone(), e.limiter.clone()];
+        match r.kind {
+            Kind::Http => {
+                let job = Job {
+                    id,
+                    url: r.url.clone(),
+                    dir: r.dir.clone(),
+                    default_dir: r.dir == self.cfg.download_dir,
+                    file_name: r.file_name.clone(),
+                    size: r.size,
+                    etag: r.etag.clone(),
+                    segments: r.segments.clone(),
+                    connections: r.connections,
+                    headers: http::header_map(&r.headers),
+                    min_segment: self.cfg.min_segment,
+                    user_agent: self.cfg.user_agent.clone(),
+                    connect_timeout_s: self.cfg.connect_timeout_s,
+                    read_timeout_s: self.cfg.read_timeout_s,
+                    verify: self.cfg.verify_files,
+                    category_folders: self.cfg.category_folders,
+                    checksum: r.checksum.clone(),
+                    store: self.store.clone(),
+                    global_limit: self.global_limit.clone(),
+                    item_limit: e.limiter.clone(),
+                };
+                e.run = Some(Run { cancel: cancel.clone(), ctx: None, prog: None, finish });
+                tokio::spawn(async move {
+                    let out = run_download(job, tx.clone(), cancel).await;
+                    let _ = tx.send(TaskMsg::Exit(id, out));
+                });
+            }
+            Kind::Stream => {
+                let prog = Arc::new(Progress::default());
+                let spec: StreamSpec = r
+                    .spec
+                    .clone()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let job = StreamJob {
+                    id,
+                    url: r.url.clone(),
+                    spec,
+                    dir: r.dir.clone(),
+                    file_name: r.file_name.clone(),
+                    connections: r.connections,
+                    headers: http::header_map(&r.headers),
+                    user_agent: self.cfg.user_agent.clone(),
+                    connect_timeout_s: self.cfg.connect_timeout_s,
+                    read_timeout_s: self.cfg.read_timeout_s,
+                    ffmpeg: crate::media::tools::find(self.cfg.data_dir.as_deref(), crate::media::tools::Tool::Ffmpeg),
+                    limits,
+                    prog: prog.clone(),
+                    finish: finish.clone(),
+                };
+                e.run = Some(Run { cancel: cancel.clone(), ctx: None, prog: Some(prog), finish });
+                tokio::spawn(async move {
+                    let _ = tx.send(TaskMsg::Running(id));
+                    let out = stream::run_stream(job, cancel).await;
+                    let _ = tx.send(TaskMsg::Exit(id, out));
+                });
+            }
+            Kind::Media => {
+                let prog = Arc::new(Progress::default());
+                let spec: MediaSpec = r
+                    .spec
+                    .clone()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let tools = Tools::find(self.cfg.data_dir.as_deref());
+                e.run = Some(Run { cancel: cancel.clone(), ctx: None, prog: Some(prog.clone()), finish });
+                let job = tools.map(|tools| MediaJob {
+                    id,
+                    url: r.url.clone(),
+                    spec,
+                    dir: r.dir.clone(),
+                    file_name: r.file_name.clone(),
+                    headers: r.headers.clone(),
+                    tools,
+                    data_dir: self.cfg.data_dir.clone(),
+                    rate: self.cfg.speed_limit,
+                    connections: r.connections,
+                    prog,
+                });
+                tokio::spawn(async move {
+                    let out = match job {
+                        Some(job) => {
+                            let _ = tx.send(TaskMsg::Running(id));
+                            crate::media::ytdlp::run_download(job, cancel).await
+                        }
+                        None => Outcome::Failed(crate::media::resolver::err_tools("yt-dlp"), vec![]),
+                    };
+                    let _ = tx.send(TaskMsg::Exit(id, out));
+                });
+            }
+        }
+        e.interrupted = false;
         self.set_state(id, State::Probing, None);
     }
 
@@ -830,6 +944,7 @@ impl Manager {
         match (&e.run, e.rec.state) {
             (_, State::Completed) => e.rec.size.unwrap_or(0),
             (Some(Run { ctx: Some(c), .. }), _) => c.downloaded(),
+            (Some(Run { prog: Some(p), .. }), _) => p.bytes.load(std::sync::atomic::Ordering::Relaxed),
             _ => e.rec.segments.iter().map(|s| s.done).sum(),
         }
     }
@@ -851,11 +966,10 @@ impl Manager {
             file_name: r.file_name.clone(),
             dir: r.dir.clone(),
             category: r.category,
-            size: r.size,
+            size: Self::size(e),
             downloaded,
             speed: e.speed,
-            eta_secs: r
-                .size
+            eta_secs: Self::size(e)
                 .and_then(|s| eta(s.saturating_sub(downloaded), e.speed))
                 .map(|d| d.as_secs()),
             state: r.state,
@@ -871,6 +985,25 @@ impl Manager {
             created_at: r.created_at,
             completed_at: r.completed_at,
             source: r.source.clone(),
+            kind: r.kind,
+            stage: Self::prog(e).and_then(|p| p.stage.lock().unwrap().clone()),
+            thumbnail: r
+                .spec
+                .as_ref()
+                .and_then(|s| s.get("thumbnail")?.as_str().map(String::from)),
+            live: Self::prog(e).is_some_and(|p| p.live.load(std::sync::atomic::Ordering::Relaxed)),
+        }
+    }
+
+    fn prog(e: &Entry) -> Option<&Arc<Progress>> {
+        e.run.as_ref().and_then(|r| r.prog.as_ref())
+    }
+
+    /// The size to show: the estimate while a stream or media download runs, else what we know.
+    fn size(e: &Entry) -> Option<u64> {
+        match Self::prog(e).map(|p| p.est.load(std::sync::atomic::Ordering::Relaxed)) {
+            Some(est) if est > 0 && e.rec.state != State::Completed => Some(est),
+            _ => e.rec.size,
         }
     }
 
@@ -911,18 +1044,22 @@ impl Manager {
         }
         let mut batch = vec![];
         for e in self.entries.values_mut() {
-            if e.rec.state != State::Downloading || e.run.as_ref().is_none_or(|r| r.ctx.is_none()) {
+            if e.rec.state != State::Downloading
+                || e.run.as_ref().is_none_or(|r| r.ctx.is_none() && r.prog.is_none())
+            {
                 continue;
             }
             let d = Self::downloaded(e);
             e.speed = e.meter.tick(d, now);
+            let streamed = Self::prog(e).is_some();
+            let size = Self::size(e);
             batch.push(ProgressItem {
                 id: e.rec.id,
                 downloaded: d,
+                size: if streamed { size } else { None },
+                stage: Self::prog(e).and_then(|p| p.stage.lock().unwrap().clone()),
                 speed: e.speed,
-                eta_secs: e
-                    .rec
-                    .size
+                eta_secs: size
                     .and_then(|s| eta(s.saturating_sub(d), e.speed))
                     .map(|x| x.as_secs()),
                 connections_active: Self::conns(e),

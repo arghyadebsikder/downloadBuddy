@@ -34,6 +34,9 @@ pub enum BuddyError {
     InvalidUrl(String),
     #[error("{0}")]
     Other(String),
+    /// A failure with its own stable code (E_DRM, E_TOOLS_MISSING, E_SIGN_IN...) and message.
+    #[error("{1}")]
+    Coded(String, String),
 }
 
 pub type Result<T> = std::result::Result<T, BuddyError>;
@@ -64,6 +67,7 @@ impl BuddyError {
             Self::Io(_) => "E_IO".into(),
             Self::InvalidUrl(_) => "E_URL".into(),
             Self::Other(_) => "E_OTHER".into(),
+            Self::Coded(c, _) => c.clone(),
         }
     }
 
@@ -95,6 +99,7 @@ impl BuddyError {
             Self::Io(e) => format!("Couldn't write the file: {e}"),
             Self::InvalidUrl(u) => format!("This isn't a valid web link: {u}"),
             Self::Other(e) => e.clone(),
+            Self::Coded(_, m) => m.clone(),
         }
     }
 

@@ -10,11 +10,13 @@ pub mod http;
 pub mod ipc;
 pub mod limiter;
 pub mod manager;
+pub mod media;
 pub mod persist;
 pub mod progress;
 pub mod registrar;
 pub mod retry;
 pub mod store;
+pub mod stream;
 pub mod types;
 pub mod verify;
 
@@ -49,6 +51,7 @@ pub struct EngineHandle {
     tx: mpsc::UnboundedSender<Command>,
     client: reqwest::Client,
     ua: String,
+    data_dir: Option<std::path::PathBuf>,
 }
 
 impl Engine {
@@ -74,6 +77,7 @@ impl Engine {
             tx,
             client: http::probe_client(&cfg.user_agent),
             ua: cfg.user_agent.clone(),
+            data_dir: cfg.data_dir.clone(),
         };
         tokio::spawn(manager::Manager::run(cfg, store, evt, rx));
         (handle, evt_rx)
@@ -213,6 +217,48 @@ impl EngineHandle {
         if self.send(Command::Shutdown(r)).is_ok() {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(8), rx).await;
         }
+    }
+
+    /// Ends a live recording and keeps the file.
+    pub fn stop_recording(&self, id: DownloadId) -> error::Result<()> {
+        self.send(Command::StopRecording(id))
+    }
+
+    /// What a link is: a file, a stream, a video page, a playlist...
+    pub async fn resolve(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        playlist: bool,
+    ) -> error::Result<media::resolver::Resolution> {
+        media::resolver::resolve(&self.client, self.data_dir.as_deref(), url, headers, playlist).await
+    }
+
+    pub async fn tools_status(&self) -> Vec<media::tools::ToolStatus> {
+        media::tools::status(self.data_dir.as_deref()).await
+    }
+
+    pub async fn install_tool(
+        &self,
+        tool: media::tools::Tool,
+        progress: &(dyn Fn(u64, Option<u64>) + Sync),
+    ) -> error::Result<std::path::PathBuf> {
+        let d = self
+            .data_dir
+            .as_deref()
+            .ok_or_else(|| BuddyError::Other("No place to keep the tools.".into()))?;
+        media::tools::install(tool, d, progress).await
+    }
+
+    /// Replaces a managed yt-dlp that's more than a week old. Returns whether it did.
+    pub async fn update_tools_if_due(&self) -> bool {
+        let Some(d) = self.data_dir.as_deref() else { return false };
+        let t = media::tools::Tool::YtDlp;
+        media::tools::update_due(d, t) && media::tools::install(t, d, &|_, _| {}).await.is_ok()
+    }
+
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
+        self.data_dir.as_deref()
     }
 
     pub fn user_agent(&self) -> &str {
