@@ -64,6 +64,8 @@ pub enum Kind {
     Stream,
     /// A page handled by yt-dlp.
     Media,
+    /// A BitTorrent download into its own folder.
+    Torrent,
 }
 
 impl Kind {
@@ -72,12 +74,14 @@ impl Kind {
             Kind::Http => "http",
             Kind::Stream => "stream",
             Kind::Media => "media",
+            Kind::Torrent => "torrent",
         }
     }
     pub fn parse(s: &str) -> Kind {
         match s {
             "stream" => Kind::Stream,
             "media" => Kind::Media,
+            "torrent" => Kind::Torrent,
             _ => Kind::Http,
         }
     }

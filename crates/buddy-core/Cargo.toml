@@ -27,6 +27,8 @@ fastrand = "2"
 m3u8-rs = "6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
+librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 keepawake = { version = "0.6", optional = true }

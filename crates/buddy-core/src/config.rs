@@ -32,6 +32,10 @@ pub struct Config {
     /// Give yt-dlp the browser's cookies for the page (for sites that need a sign-in).
     pub media_cookies: bool,
     pub ytdlp_auto_update: bool,
+    /// Keep uploading a finished torrent until this much times its size is sent (0 = don't).
+    pub torrent_ratio: f32,
+    /// Find torrent peers without a tracker.
+    pub torrent_dht: bool,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
@@ -73,6 +77,8 @@ impl Default for Config {
             media_subs: false,
             media_cookies: true,
             ytdlp_auto_update: true,
+            torrent_ratio: 1.0,
+            torrent_dht: true,
             data_dir: None,
         }
     }
@@ -107,6 +113,9 @@ impl Config {
         }
         if !["mp4", "mkv", "webm"].contains(&self.media_container.as_str()) {
             return Err("The video file type must be MP4, MKV or WebM.".into());
+        }
+        if !(0.0..=100.0).contains(&self.torrent_ratio) {
+            return Err("The torrent upload ratio must be between 0 and 100.".into());
         }
         std::fs::create_dir_all(&self.download_dir)
             .map_err(|_| "The download folder can't be created.".to_string())?;

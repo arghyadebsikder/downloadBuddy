@@ -9,6 +9,7 @@ use crate::progress::{eta, SpeedMeter};
 use crate::retry::{classify, next_delay, ErrorClass};
 use crate::store::Store;
 use crate::stream::{self, Progress, StreamJob, StreamSpec};
+use crate::torrent::{self, TorrentJob, TorrentSpec, Torrents};
 use crate::types::*;
 use crate::{category, verify};
 use std::{
@@ -88,6 +89,7 @@ pub struct Manager {
     store: Store,
     global_limit: Arc<Limiter>,
     awake: KeepAwake,
+    torrents: Arc<Torrents>,
     net_hosts: Arc<Mutex<HashSet<String>>>,
     net_running: Arc<AtomicBool>,
     online: bool,
@@ -100,6 +102,7 @@ impl Manager {
         store: Store,
         evt: broadcast::Sender<Event>,
         mut cmd_rx: mpsc::UnboundedReceiver<Command>,
+        torrents: Arc<Torrents>,
     ) {
         let (task_tx, mut task_rx) = mpsc::unbounded_channel();
         let global_limit = Arc::new(Limiter::new(cfg.speed_limit));
@@ -112,6 +115,7 @@ impl Manager {
             store,
             global_limit,
             awake: KeepAwake::default(),
+            torrents,
             net_hosts: Default::default(),
             net_running: Default::default(),
             online: true,
@@ -217,12 +221,16 @@ impl Manager {
     }
 
     fn on_add(&mut self, req: AddRequest) -> Result<DownloadId> {
-        http::check_url(&req.url)?;
+        if req.kind != Kind::Torrent {
+            http::check_url(&req.url)?;
+        } else if !req.url.starts_with("magnet:") {
+            return Err(BuddyError::Other("That isn't a magnet link.".into()));
+        }
         let mut dir = req
             .dir
             .clone()
             .unwrap_or_else(|| self.cfg.download_dir.clone());
-        if req.kind != Kind::Http && req.dir.is_none() && self.cfg.category_folders {
+        if matches!(req.kind, Kind::Stream | Kind::Media) && req.dir.is_none() && self.cfg.category_folders {
             let name = req.file_name.as_deref().unwrap_or("");
             dir = dir.join(category::folder_name(category::category_for(name, None)));
         }
@@ -239,6 +247,12 @@ impl Manager {
                     .into_owned()
             })
             .unwrap_or_default();
+        if req.kind == Kind::Torrent {
+            if file_name.is_empty() {
+                return Err(BuddyError::Other("The torrent has no name.".into()));
+            }
+            std::fs::create_dir_all(dir.join(&file_name))?; // claim the folder
+        }
         let checksum = req
             .checksum
             .as_deref()
@@ -394,6 +408,13 @@ impl Manager {
     }
 
     fn delete_files(rec: &DownloadRecord, delete_final: bool) {
+        if rec.kind == Kind::Torrent {
+            // The folder was made for this torrent alone.
+            if delete_final && !rec.file_name.is_empty() {
+                let _ = std::fs::remove_dir_all(rec.dir.join(&rec.file_name));
+            }
+            return;
+        }
         if rec.kind != Kind::Http && !rec.file_name.is_empty() {
             // A segment still being written can hold the folder open for a moment: retry.
             let work = stream::run::work_dir(&rec.dir, &rec.file_name);
@@ -899,6 +920,36 @@ impl Manager {
                 tokio::spawn(async move {
                     let _ = tx.send(TaskMsg::Running(id));
                     let out = stream::run_stream(job, cancel).await;
+                    let _ = tx.send(TaskMsg::Exit(id, out));
+                });
+            }
+            Kind::Torrent => {
+                let prog = Arc::new(Progress::default());
+                let job = TorrentJob {
+                    magnet: r.url.clone(),
+                    spec: r
+                        .spec
+                        .clone()
+                        .and_then(|v| serde_json::from_value::<TorrentSpec>(v).ok())
+                        .unwrap_or_default(),
+                    folder: r.dir.join(&r.file_name),
+                    file_name: r.file_name.clone(),
+                    ratio: self.cfg.torrent_ratio,
+                    rate: r.speed_limit.or(self.cfg.speed_limit),
+                    dht: self.cfg.torrent_dht,
+                    session_dir: torrent::session_dir(self.cfg.data_dir.as_deref()),
+                    prog: prog.clone(),
+                };
+                e.run = Some(Run {
+                    cancel: cancel.clone(),
+                    ctx: None,
+                    prog: Some(prog),
+                    finish,
+                });
+                let torrents = self.torrents.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(TaskMsg::Running(id));
+                    let out = torrent::run(torrents, job, cancel).await;
                     let _ = tx.send(TaskMsg::Exit(id, out));
                 });
             }

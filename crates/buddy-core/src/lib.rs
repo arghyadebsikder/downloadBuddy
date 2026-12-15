@@ -17,6 +17,7 @@ pub mod registrar;
 pub mod retry;
 pub mod store;
 pub mod stream;
+pub mod torrent;
 pub mod types;
 pub mod verify;
 
@@ -52,6 +53,8 @@ pub struct EngineHandle {
     client: reqwest::Client,
     ua: String,
     data_dir: Option<std::path::PathBuf>,
+    torrents: std::sync::Arc<torrent::Torrents>,
+    dht: bool,
 }
 
 impl Engine {
@@ -78,8 +81,12 @@ impl Engine {
             client: http::probe_client(&cfg.user_agent),
             ua: cfg.user_agent.clone(),
             data_dir: cfg.data_dir.clone(),
+            torrents: Default::default(),
+            dht: cfg.torrent_dht,
         };
-        tokio::spawn(manager::Manager::run(cfg, store, evt, rx));
+        let torrents = std::sync::Arc::new(torrent::Torrents::default());
+        let handle = EngineHandle { torrents: torrents.clone(), ..handle };
+        tokio::spawn(manager::Manager::run(cfg, store, evt, rx, torrents));
         (handle, evt_rx)
     }
 }
@@ -239,6 +246,11 @@ impl EngineHandle {
             playlist,
         )
         .await
+    }
+
+    /// Lists the files of a magnet link or .torrent file, for the file picker.
+    pub async fn torrent_info(&self, source: torrent::Source) -> error::Result<torrent::TorrentInfo> {
+        self.torrents.info(source, &torrent::session_dir(self.data_dir.as_deref()), self.dht).await
     }
 
     pub async fn tools_status(&self) -> Vec<media::tools::ToolStatus> {
