@@ -1,0 +1,36 @@
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+/** Binary units, one decimal above KB, none for bytes: 812 B · 4.2 MB · 1.8 GB */
+export function formatSize(n: number): string {
+  let v = n, u = 0;
+  while (v >= 1024 && u < UNITS.length - 1) { v /= 1024; u++; }
+  return u === 0 ? `${Math.round(v)} B` : `${v.toFixed(1)} ${UNITS[u]}`;
+}
+
+export const formatSpeed = (n: number) => `${formatSize(n)}/s`;
+
+/** Two largest units; "—" when unknown. */
+export function formatEta(secs: number | null): string {
+  if (secs == null) return "—";
+  if (secs < 60) return `${secs} s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)} min ${secs % 60} s`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)} h ${Math.floor((secs % 3600) / 60)} min`;
+  return `${Math.floor(secs / 86400)} d ${Math.floor((secs % 86400) / 3600)} h`;
+}
+
+/** Relative for under 7 days, then the local date. */
+export function formatWhen(ts: number | null, now = Date.now() / 1000): string {
+  if (!ts) return "";
+  const d = now - ts;
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  if (d < 2 * 86400) return "Yesterday";
+  if (d < 7 * 86400) return `${Math.floor(d / 86400)} days ago`;
+  return new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+export const percent = (done: number, size: number | null) =>
+  size && size > 0 ? Math.min(99, Math.floor((done * 100) / size)) : null;
+
+export const isLink = (s: string) => /^https?:\/\/\S+$/i.test(s.trim());

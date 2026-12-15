@@ -1,0 +1,74 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    pub download_dir: PathBuf,
+    pub max_connections: u8, // 1..=16
+    pub max_active: u8,      // 1..=10
+    pub min_segment: u64,    // bytes, never split below this
+    pub user_agent: String,
+    pub theme: String,       // system | light | dark
+    pub close_to_tray: bool,
+    /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
+    #[serde(skip)]
+    pub data_dir: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from(".")),
+            max_connections: 8,
+            max_active: 3,
+            min_segment: 1024 * 1024,
+            user_agent: format!("DownloadBuddy/{}", env!("CARGO_PKG_VERSION")),
+            theme: "system".into(),
+            close_to_tray: true,
+            data_dir: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::write(path, serde_json::to_string_pretty(self).unwrap())
+    }
+
+    /// Checks ranges and the download folder; returns a plain-language error.
+    pub fn validate(&mut self) -> Result<(), String> {
+        if !(1..=16).contains(&self.max_connections) {
+            return Err("Connections per download must be between 1 and 16.".into());
+        }
+        if !(1..=10).contains(&self.max_active) {
+            return Err("Simultaneous downloads must be between 1 and 10.".into());
+        }
+        std::fs::create_dir_all(&self.download_dir).map_err(|_| "The download folder can't be created.".to_string())?;
+        let probe = self.download_dir.join(".buddy-write-test");
+        std::fs::write(&probe, b"").map_err(|_| "The download folder isn't writable.".to_string())?;
+        let _ = std::fs::remove_file(probe);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = Config { download_dir: dir.path().into(), ..Default::default() };
+        assert!(c.validate().is_ok());
+        c.max_connections = 17;
+        assert!(c.validate().is_err());
+        c.max_connections = 8;
+        c.max_active = 0;
+        assert!(c.validate().is_err());
+    }
+}

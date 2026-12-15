@@ -1,0 +1,93 @@
+import { CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, errText } from "../api";
+import { isLink } from "../format";
+import { formatSize } from "../format";
+import { msg } from "../messages";
+import { useDownloads } from "../store";
+import type { ProbeInfo } from "../types";
+import { Button, Dialog } from "./ui";
+
+type Check = { s: "idle" } | { s: "checking" } | { s: "ok"; info: ProbeInfo } | { s: "bad"; message: string };
+
+export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose(): void }) {
+  const settings = useDownloads((s) => s.settings);
+  const [url, setUrl] = useState(initialUrl);
+  const [name, setName] = useState("");
+  const [dir, setDir] = useState(localStorage.getItem("lastDir") || settings?.downloadDir || "");
+  const [check, setCheck] = useState<Check>({ s: "idle" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const seq = useRef(0);
+  const edited = useRef(false);
+
+  useEffect(() => {
+    const n = ++seq.current;
+    if (!isLink(url)) return setCheck({ s: "idle" });
+    setCheck({ s: "checking" });
+    const t = setTimeout(async () => {
+      try {
+        const info = await api.probeUrl(url.trim(), dir || undefined);
+        if (n !== seq.current) return;
+        setCheck({ s: "ok", info });
+        if (!edited.current) setName(info.suggestedName);
+      } catch (e) {
+        if (n === seq.current) setCheck({ s: "bad", message: errText(e) });
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [url, dir]);
+
+  const add = async (start: boolean) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await api.addDownload({ url: url.trim(), dir: dir || undefined, fileName: name || undefined, connections: settings?.maxConnections, start });
+      localStorage.setItem("lastDir", dir);
+      onClose();
+    } catch (e) {
+      setErr(errText(e));
+      setBusy(false);
+    }
+  };
+
+  const valid = isLink(url);
+  const info = check.s === "ok" ? check.info : null;
+  const conns = info?.ranges ? Math.min(settings?.maxConnections ?? 8, 16) : 1;
+  return (
+    <Dialog
+      title="Add download"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={!valid} loading={busy} onClick={() => add(false)}>Add paused</Button>
+          <Button variant="primary" disabled={!valid} loading={busy} onClick={() => add(true)}>{check.s === "bad" ? "Try anyway" : "Download"}</Button>
+        </>
+      }
+    >
+      <div className="field">
+        <label htmlFor="add-url">Link</label>
+        <input id="add-url" type="text" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && valid && !busy && add(true)} />
+        {url && !valid && <span className="msg">{msg.invalidLink}</span>}
+      </div>
+      <div className="field">
+        <label htmlFor="add-name">Save as</label>
+        <input id="add-name" type="text" value={name} onChange={(e) => { edited.current = true; setName(e.target.value); }} onKeyDown={(e) => e.key === "Enter" && valid && !busy && add(true)} />
+        {info && info.baseName !== info.suggestedName && name === info.suggestedName && <span className="help">{msg.nameExists(info.suggestedName)}</span>}
+      </div>
+      <div className="field">
+        <label htmlFor="add-dir">Folder</label>
+        <div className="with-btn">
+          <input id="add-dir" type="text" value={dir} onChange={(e) => setDir(e.target.value)} />
+          <Button onClick={async () => { const d = await api.pickFolder(dir); if (d) setDir(d); }}>Browse</Button>
+        </div>
+      </div>
+      {check.s === "checking" && <div className="info wait"><Loader2 size={16} className="spin" />{msg.checking}</div>}
+      {info && info.ranges && <div className="info ok"><CheckCircle2 size={16} />{info.size != null ? `${formatSize(info.size)} · ` : ""}✓ Resumable · {conns} connections</div>}
+      {info && !info.ranges && <div className="info warn"><AlertTriangle size={16} />{info.size != null ? `${formatSize(info.size)} · ` : ""}{msg.notResumable}</div>}
+      {check.s === "bad" && <div className="info bad"><XCircle size={16} />{check.message}</div>}
+      {err && <div className="info bad"><XCircle size={16} />{err}</div>}
+    </Dialog>
+  );
+}

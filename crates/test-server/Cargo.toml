@@ -1,0 +1,10 @@
+[package]
+name = "test-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.8"
+tokio = { workspace = true }
+futures-util = { workspace = true }
+sha2 = "0.10"

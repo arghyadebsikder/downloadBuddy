@@ -1,0 +1,10 @@
+/target
+node_modules
+dist
+*.buddypart
+.DS_Store
+/apps/desktop/src-tauri/gen
+/apps/desktop/src-tauri/target
+/apps/extension/.output
+/apps/extension/.wxt
+/work

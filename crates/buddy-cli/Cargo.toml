@@ -1,0 +1,8 @@
+[package]
+name = "buddy-cli"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+buddy-core = { path = "../buddy-core" }
+tokio = { workspace = true }

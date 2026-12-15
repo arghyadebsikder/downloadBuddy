@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import { api, listenAll } from "./api";
+import { AddDialog } from "./components/AddDialog";
+import { DownloadList } from "./components/DownloadList";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { StatusBar } from "./components/StatusBar";
+import { Toolbar } from "./components/Toolbar";
+import { Button, Dialog, Toasts } from "./components/ui";
+import { isLink } from "./format";
+import { msg } from "./messages";
+import { useDownloads } from "./store";
+
+let listening = false; // register the Tauri listeners once, even under StrictMode
+
+export default function App() {
+  const st = useDownloads();
+  const [adding, setAdding] = useState<string | null>(null);
+  const [settings, setSettings] = useState(false);
+  const [removing, setRemoving] = useState<string[] | null>(null);
+  const ready = st.settings != null;
+
+  useEffect(() => {
+    const s = useDownloads.getState();
+    s.init();
+    if (listening) return;
+    listening = true;
+    listenAll({ added: s.onAdded, state: s.onState, progress: s.onProgress, removed: s.onRemoved, trayHint: () => s.toast("info", msg.trayHint) });
+  }, []);
+
+  // Keyboard shortcuts, paste and drag-and-drop of links.
+  useEffect(() => {
+    const modal = () => !!document.querySelector(".overlay");
+    const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "");
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const s = useDownloads.getState();
+      if (modal()) return;
+      if (mod && e.key === "n") { e.preventDefault(); setAdding(""); }
+      else if (mod && e.key === ",") { e.preventDefault(); setSettings(true); }
+      else if (typing()) return;
+      else if (mod && e.key === "a") { e.preventDefault(); s.selectAll(); }
+      else if (e.key === " " && s.selection.size) {
+        e.preventDefault();
+        const sel = [...s.selection].map((id) => s.items[id]);
+        if (sel.every((i) => i.state === "paused" || i.state === "failed")) s.resume(sel.map((i) => i.id));
+        else s.pause(sel.map((i) => i.id));
+      } else if (e.key === "Delete" && s.selection.size) setRemoving([...s.selection]);
+      else if (e.key === "Enter" && s.selection.size === 1) { const i = s.items[[...s.selection][0]]; if (i.state === "completed") api.openFile(i.id); }
+      else if (e.key === "Escape") s.clearSelection();
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.clipboardData?.getData("text")?.trim() ?? "";
+      if (!modal() && !typing() && isLink(t)) setAdding(t);
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      const t = (e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "").split("\n")[0].trim();
+      if (isLink(t)) setAdding(t);
+    };
+    const over = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("paste", onPaste);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("dragover", over);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("paste", onPaste); window.removeEventListener("drop", onDrop); window.removeEventListener("dragover", over); };
+  }, []);
+
+  if (!ready) return null;
+  const doomed = removing?.map((id) => st.items[id]).filter(Boolean) ?? [];
+  const anyDone = doomed.some((d) => d.state === "completed");
+  return (
+    <div className="app">
+      <Toolbar onAdd={setAdding} onSettings={() => setSettings(true)} onAskRemove={setRemoving} />
+      <DownloadList onAskRemove={setRemoving} />
+      <StatusBar />
+      {adding != null && <AddDialog initialUrl={adding} onClose={() => setAdding(null)} />}
+      {settings && <SettingsDialog onClose={() => setSettings(false)} />}
+      {removing && doomed.length > 0 && (
+        <Dialog
+          title={msg.confirmRemove(doomed.length)}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button variant={anyDone ? "secondary" : "primary"} onClick={() => { st.remove(removing, false); setRemoving(null); }}>Remove from list</Button>
+              {anyDone && <Button variant="danger" onClick={() => { st.remove(removing, true); setRemoving(null); }}>Delete file</Button>}
+            </>
+          }
+        >
+          <p style={{ margin: 0, color: "var(--text-muted)" }}>{msg.removeHint}</p>
+        </Dialog>
+      )}
+      <Toasts />
+    </div>
+  );
+}
