@@ -238,7 +238,10 @@ impl Manager {
             .dir
             .clone()
             .unwrap_or_else(|| self.cfg.download_dir.clone());
-        if matches!(req.kind, Kind::Stream | Kind::Media) && req.dir.is_none() && self.cfg.category_folders {
+        if matches!(req.kind, Kind::Stream | Kind::Media)
+            && req.dir.is_none()
+            && self.cfg.category_folders
+        {
             let name = req.file_name.as_deref().unwrap_or("");
             dir = dir.join(category::folder_name(category::category_for(name, None)));
         }
@@ -1127,7 +1130,11 @@ impl Manager {
                     }
                 }
                 // Never sleep or shut down when there was nothing to do.
-                self.on_finish = if self.busy() { then } else { FinishAction::Nothing };
+                self.on_finish = if self.busy() {
+                    then
+                } else {
+                    FinishAction::Nothing
+                };
             }
             Action::Stop => {
                 self.on_finish = FinishAction::Nothing;
@@ -1140,13 +1147,25 @@ impl Manager {
 
     fn busy(&self) -> bool {
         self.entries.values().any(|e| {
-            matches!(e.rec.state, State::Queued | State::Probing | State::Downloading | State::Verifying | State::Waiting)
+            matches!(
+                e.rec.state,
+                State::Queued
+                    | State::Probing
+                    | State::Downloading
+                    | State::Verifying
+                    | State::Waiting
+            )
         })
     }
 
     fn check_schedules(&mut self) {
         let now = chrono::Local::now().naive_local();
-        if now.signed_duration_since(self.schedule_checked).num_seconds().abs() >= 5 {
+        if now
+            .signed_duration_since(self.schedule_checked)
+            .num_seconds()
+            .abs()
+            >= 5
+        {
             for a in schedule::due(&self.cfg.schedules, self.schedule_checked, now) {
                 self.on_schedule(a);
             }

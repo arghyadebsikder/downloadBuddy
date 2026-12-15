@@ -4,8 +4,8 @@ use crate::http::task::Outcome;
 use crate::stream::run::Progress;
 use crate::types::{AddRequest, Kind};
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListenerOptions, ManagedTorrent,
-    Session, SessionOptions,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListenerOptions, ManagedTorrent, Session,
+    SessionOptions,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -95,11 +95,15 @@ impl Torrents {
         )
         .await
         .map_err(|_| {
-            BuddyError::Other("No peers answered with the torrent's details. Try again later.".into())
+            BuddyError::Other(
+                "No peers answered with the torrent's details. Try again later.".into(),
+            )
         })?
         .map_err(err)?;
         let AddTorrentResponse::ListOnly(l) = r else {
-            return Err(BuddyError::Other("This torrent is already being downloaded.".into()));
+            return Err(BuddyError::Other(
+                "This torrent is already being downloaded.".into(),
+            ));
         };
         let files: Vec<TorrentFile> = l
             .info
@@ -170,7 +174,9 @@ impl Source {
         match (self.bytes, self.magnet) {
             (Some(b), _) => Ok(AddTorrent::from_bytes(b)),
             (None, Some(m)) if m.starts_with("magnet:") => Ok(AddTorrent::from_url(m)),
-            _ => Err(BuddyError::Other("That isn't a magnet link or a .torrent file.".into())),
+            _ => Err(BuddyError::Other(
+                "That isn't a magnet link or a .torrent file.".into(),
+            )),
         }
     }
 }
@@ -201,12 +207,20 @@ pub async fn run(torrents: Arc<Torrents>, job: TorrentJob, cancel: CancellationT
     }
 }
 
-async fn run_inner(t: &Torrents, j: &TorrentJob, cancel: &CancellationToken) -> Result<Option<u64>> {
+async fn run_inner(
+    t: &Torrents,
+    j: &TorrentJob,
+    cancel: &CancellationToken,
+) -> Result<Option<u64>> {
     j.prog.set_stage(Some("Looking for peers..."));
     let session = t.session(&j.session_dir, j.dht).await?;
     let source = Source {
         magnet: Some(j.magnet.clone()),
-        bytes: j.spec.torrent_path.as_ref().and_then(|p| std::fs::read(p).ok()),
+        bytes: j
+            .spec
+            .torrent_path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok()),
         peers: j.spec.peers.clone(),
     };
     let opts = AddTorrentOptions {
@@ -215,7 +229,10 @@ async fn run_inner(t: &Torrents, j: &TorrentJob, cancel: &CancellationToken) -> 
         output_folder: Some(j.folder.to_string_lossy().into_owned()),
         initial_peers: Some(j.spec.peers.clone()),
         ratelimits: librqbit::limits::LimitsConfig {
-            download_bps: j.rate.and_then(|r| u32::try_from(r).ok()).and_then(std::num::NonZeroU32::new),
+            download_bps: j
+                .rate
+                .and_then(|r| u32::try_from(r).ok())
+                .and_then(std::num::NonZeroU32::new),
             upload_bps: None,
         },
         ..Default::default()
@@ -228,9 +245,13 @@ async fn run_inner(t: &Torrents, j: &TorrentJob, cancel: &CancellationToken) -> 
     let (id, handle) = match added {
         AddTorrentResponse::Added(id, h) => (id, h),
         AddTorrentResponse::AlreadyManaged(..) => {
-            return Err(BuddyError::Other("This torrent is already being downloaded.".into()))
+            return Err(BuddyError::Other(
+                "This torrent is already being downloaded.".into(),
+            ))
         }
-        AddTorrentResponse::ListOnly(_) => return Err(BuddyError::Other("Torrent: nothing to download.".into())),
+        AddTorrentResponse::ListOnly(_) => {
+            return Err(BuddyError::Other("Torrent: nothing to download.".into()))
+        }
     };
     let size = loop {
         let s = handle.stats();
@@ -243,15 +264,28 @@ async fn run_inner(t: &Torrents, j: &TorrentJob, cancel: &CancellationToken) -> 
         let lens: Vec<u64> = handle
             .with_metadata(|m| m.file_infos.iter().map(|f| f.len).collect())
             .unwrap_or_default();
-        let total: u64 = lens.iter().enumerate().filter(|(i, _)| picked(i)).map(|(_, l)| l).sum();
-        let done: u64 = s.file_progress.iter().enumerate().filter(|(i, _)| picked(i)).map(|(_, l)| l).sum();
+        let total: u64 = lens
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| picked(i))
+            .map(|(_, l)| l)
+            .sum();
+        let done: u64 = s
+            .file_progress
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| picked(i))
+            .map(|(_, l)| l)
+            .sum();
         j.prog.bytes.store(done, Relaxed);
         j.prog.est.store(total, Relaxed);
         if s.finished {
             break total;
         }
         match &s.live {
-            Some(l) => j.prog.set_stage(Some(&format!("{} peers", l.snapshot.peer_stats.live))),
+            Some(l) => j
+                .prog
+                .set_stage(Some(&format!("{} peers", l.snapshot.peer_stats.live))),
             None => j.prog.set_stage(Some("Checking files...")),
         }
         tokio::select! {
@@ -264,7 +298,12 @@ async fn run_inner(t: &Torrents, j: &TorrentJob, cancel: &CancellationToken) -> 
     };
     j.prog.set_stage(None);
     if j.ratio > 0.0 {
-        tokio::spawn(seed(session, id, handle, (size as f64 * j.ratio as f64) as u64));
+        tokio::spawn(seed(
+            session,
+            id,
+            handle,
+            (size as f64 * j.ratio as f64) as u64,
+        ));
     } else {
         let _ = session.delete(id.into(), false).await;
     }

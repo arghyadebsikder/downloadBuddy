@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api", () => ({
-  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn() },
+  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn(), torrentInfo: vi.fn(), torrentAdd: vi.fn(), takeOpened: vi.fn().mockResolvedValue(null), cancelFinish: vi.fn(), pickTorrentFile: vi.fn() },
   errText: (e: unknown) => (e as { message: string }).message,
   onToolProgress: vi.fn().mockResolvedValue(() => {}),
 }));
@@ -11,6 +11,9 @@ import { api } from "../api";
 import { AddDialog } from "../components/AddDialog";
 import { SegmentMap } from "../components/DetailsPanel";
 import { MediaDialog } from "../components/MediaDialog";
+import { TorrentDialog } from "../components/TorrentDialog";
+import { ScheduleTab } from "../components/ScheduleTab";
+import { FinishCountdown } from "../components/FinishCountdown";
 import { DownloadRow } from "../components/DownloadRow";
 import { RefreshDialog } from "../components/RefreshDialog";
 import { SelectLinksDialog } from "../components/SelectLinksDialog";
@@ -25,7 +28,7 @@ const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   state: "downloading", error: null, waitReason: null, attempt: 0, retryAt: null, verifyProgress: null, connectionsActive: 8, resumable: true,
   speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, kind: "http", stage: null, thumbnail: null, live: false, ...o,
 });
-const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true };
+const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, schedules: [], startWithSystem: false };
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 afterEach(cleanup);
@@ -288,5 +291,47 @@ describe("v0.4 screens", () => {
       s.onProgress([{ id: "m", downloaded: 100, size: 900, stage: "Merging", speed: 5, etaSecs: 3, connectionsActive: 0 }]);
     });
     expect(useDownloads.getState().items["m"]).toMatchObject({ size: 900, stage: "Merging", downloaded: 100 });
+  });
+});
+
+describe("v0.5 screens", () => {
+  const info = { name: "stuff", infoHash: "ab", total: 30, torrentPath: "t", files: [{ index: 0, path: "one.bin", size: 10 }, { index: 1, path: "two.bin", size: 20 }] };
+
+  it("torrent picker downloads only the ticked files", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.torrentInfo).mockResolvedValue(info);
+    vi.mocked(api.torrentAdd).mockResolvedValue("id");
+    const onClose = vi.fn();
+    render(<TorrentDialog source="magnet:?xt=urn:btih:ab" onClose={onClose} />);
+    await waitFor(() => expect(screen.getByText("stuff")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("two.bin"));
+    fireEvent.click(screen.getByText("Start torrent"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(vi.mocked(api.torrentAdd).mock.calls[0][1]).toEqual([0]);
+  });
+
+  it("torrent picker explains a failure", async () => {
+    vi.mocked(api.torrentInfo).mockRejectedValue({ code: "E_TORRENT", message: "No peers answered." });
+    render(<TorrentDialog source="magnet:?x" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText("No peers answered.")).toBeTruthy());
+  });
+
+  it("scheduler adds a rule and toggles its days", () => {
+    const set = vi.fn();
+    const a = render(<ScheduleTab s={SETTINGS} set={set} />);
+    fireEvent.click(screen.getByText("Add a time rule"));
+    expect(set.mock.calls[0][1]).toHaveLength(1);
+    a.unmount();
+    render(<ScheduleTab s={{ ...SETTINGS, schedules: set.mock.calls[0][1] }} set={set} />);
+    fireEvent.click(screen.getByText("Sun"));
+    expect(set.mock.calls[1][1][0].days).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("finish countdown can be cancelled", () => {
+    const onCancel = vi.fn();
+    render(<FinishCountdown action="shutdown" seconds={60} onCancel={onCancel} onDone={() => {}} />);
+    expect(screen.getByText(/shuts down in 60 s/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(onCancel).toHaveBeenCalled();
   });
 });

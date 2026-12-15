@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, MediaSpec, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus } from "./types";
+import type { AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, MediaSpec, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction } from "./types";
 
 export const api = {
   probeUrl: (url: string, dir?: string, headers?: [string, string][]) => invoke<ProbeInfo>("probe_url", { url, dir, headers }),
@@ -28,6 +28,11 @@ export const api = {
   stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   toolsStatus: () => invoke<ToolStatus[]>("tools_status"),
   toolsInstall: (tool: string) => invoke<ToolStatus[]>("tools_install", { tool }),
+  torrentInfo: (source: string) => invoke<TorrentInfo>("torrent_info", { source }),
+  torrentAdd: (info: TorrentInfo, files: number[] | null, dir?: string) => invoke<string>("torrent_add", { info, files, dir }),
+  takeOpened: () => invoke<string | null>("take_opened"),
+  cancelFinish: () => invoke<void>("cancel_finish"),
+  pickTorrentFile: async () => (await open({ filters: [{ name: "Torrent files", extensions: ["torrent"] }] })) as string | null,
   pickFolder: async (defaultPath?: string) => (await open({ directory: true, defaultPath })) as string | null,
 };
 
@@ -44,6 +49,8 @@ export interface Handlers {
   selectLinks(b: AddBatch): void;
   openMedia(r: RequestContext): void;
   captured(e: { id: string; fileName: string; browser: string; refreshed: boolean }): void;
+  openTorrent(): void;
+  queueFinished(e: { action: FinishAction; seconds: number }): void;
 }
 
 export async function listenAll(h: Handlers) {
@@ -59,6 +66,8 @@ export async function listenAll(h: Handlers) {
     listen<RequestContext>("buddy://open-add", (e) => h.openAdd(e.payload)),
     listen<AddBatch>("buddy://select-links", (e) => h.selectLinks(e.payload)),
     listen<RequestContext>("buddy://open-media", (e) => h.openMedia(e.payload)),
+    listen("buddy://open-torrent", () => h.openTorrent()),
+    listen<{ action: FinishAction; seconds: number }>("buddy://queue-finished", (e) => h.queueFinished(e.payload)),
     listen<{ id: string; fileName: string; browser: string; refreshed: boolean }>("buddy://captured", (e) => h.captured(e.payload)),
   ]);
 }

@@ -86,7 +86,10 @@ impl Engine {
             dht: cfg.torrent_dht,
         };
         let torrents = std::sync::Arc::new(torrent::Torrents::default());
-        let handle = EngineHandle { torrents: torrents.clone(), ..handle };
+        let handle = EngineHandle {
+            torrents: torrents.clone(),
+            ..handle
+        };
         tokio::spawn(manager::Manager::run(cfg, store, evt, rx, torrents));
         (handle, evt_rx)
     }
@@ -255,8 +258,17 @@ impl EngineHandle {
     }
 
     /// Lists the files of a magnet link or .torrent file, for the file picker.
-    pub async fn torrent_info(&self, source: torrent::Source) -> error::Result<torrent::TorrentInfo> {
-        self.torrents.info(source, &torrent::session_dir(self.data_dir.as_deref()), self.dht).await
+    pub async fn torrent_info(
+        &self,
+        source: torrent::Source,
+    ) -> error::Result<torrent::TorrentInfo> {
+        self.torrents
+            .info(
+                source,
+                &torrent::session_dir(self.data_dir.as_deref()),
+                self.dht,
+            )
+            .await
     }
 
     pub async fn tools_status(&self) -> Vec<media::tools::ToolStatus> {

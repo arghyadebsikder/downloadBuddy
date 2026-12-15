@@ -2,7 +2,7 @@ import { CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api";
 import { browserName, type AddInit } from "../browsers";
-import { isLink } from "../format";
+import { isLink, isTorrent } from "../format";
 import { formatSize } from "../format";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
@@ -11,7 +11,7 @@ import { Button, Dialog } from "./ui";
 
 type Check = { s: "idle" } | { s: "checking" } | { s: "ok"; info: ProbeInfo } | { s: "bad"; message: string };
 
-export function AddDialog({ initialUrl, init, onClose, onVideo }: { initialUrl: string; init?: AddInit; onClose(): void; onVideo?(init: MediaInit): void }) {
+export function AddDialog({ initialUrl, init, onClose, onVideo, onTorrent }: { initialUrl: string; init?: AddInit; onClose(): void; onVideo?(init: MediaInit): void; onTorrent?(source: string): void }) {
   const settings = useDownloads((s) => s.settings);
   const [url, setUrl] = useState(initialUrl);
   const [name, setName] = useState(init?.fileName ?? "");
@@ -27,6 +27,7 @@ export function AddDialog({ initialUrl, init, onClose, onVideo }: { initialUrl: 
 
   useEffect(() => {
     const n = ++seq.current;
+    if (isTorrent(url) && onTorrent) return onTorrent(url.trim());
     if (!isLink(url)) return setCheck({ s: "idle" });
     setCheck({ s: "checking" });
     const t = setTimeout(async () => {
@@ -67,6 +68,7 @@ export function AddDialog({ initialUrl, init, onClose, onVideo }: { initialUrl: 
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
+          {onTorrent && <Button onClick={async () => { const f = await api.pickTorrentFile(); if (f) onTorrent(f); }}>Open .torrent file</Button>}
           <Button disabled={!valid} loading={busy} onClick={() => add(false)}>Add paused</Button>
           <Button disabled={!valid} loading={busy} onClick={() => add(true)}>Add to queue</Button>
           <Button variant="primary" disabled={!valid} loading={busy} onClick={() => add(true, true)}>{check.s === "bad" ? "Try anyway" : "Download"}</Button>

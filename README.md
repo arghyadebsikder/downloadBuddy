@@ -28,3 +28,9 @@ programs. DRM-protected video is refused.
 Tests with the real tools are skipped by default. See the top of `crates/buddy-core/tests/tools_real.rs`
 and `media_real.rs`. The browser checks are in `apps/extension/e2e` (run `sh scripts/build-release.sh`
 and `pnpm build` in `apps/extension` first).
+
+## Torrents and schedules
+
+Paste a magnet link, open a `.torrent` file, or use "Open .torrent file" in the Add dialog. Time rules
+for the queue are under Settings > Scheduler. The installer registers the app for `.torrent` files and
+magnet links. There is no auto-update yet.

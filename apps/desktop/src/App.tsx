@@ -9,20 +9,26 @@ import { SelectLinksDialog } from "./components/SelectLinksDialog";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
+import { TorrentDialog } from "./components/TorrentDialog";
+import { FinishCountdown } from "./components/FinishCountdown";
 import { Toolbar } from "./components/Toolbar";
 import { Button, Dialog, Toasts } from "./components/ui";
 import { browserName, initFromRequest, mediaFromRequest, type AddInit } from "./browsers";
-import { isLink } from "./format";
+import { isLink, isTorrent } from "./format";
 import { msg } from "./messages";
 import { useDownloads } from "./store";
-import type { AddBatch, MediaInit } from "./types";
+import type { AddBatch, FinishAction, MediaInit } from "./types";
 
 let listening = false; // register the Tauri listeners once, even under StrictMode
 
 export default function App() {
   const st = useDownloads();
   const [adding, setAddingRaw] = useState<AddInit | null>(null);
-  const setAdding = (url: string) => setAddingRaw({ url });
+  const [torrent, setTorrent] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState<{ action: FinishAction; seconds: number } | null>(null);
+  // Magnet links and .torrent files get the file picker, everything else the Add dialog.
+  const setAdding = (url: string) => (isTorrent(url) ? setTorrent(url.trim()) : setAddingRaw({ url }));
+  const openedByTheSystem = () => void api.takeOpened().then((s) => s && setTorrent(s));
   const [links, setLinks] = useState<AddBatch | null>(null);
   const [media, setMedia] = useState<MediaInit | null>(null);
   const [settings, setSettings] = useState(false);
@@ -36,6 +42,7 @@ export default function App() {
     s.init();
     if (listening) return;
     listening = true;
+    openedByTheSystem();
     listenAll({
       added: s.onAdded, state: s.onState, progress: s.onProgress, verify: s.onVerify, removed: s.onRemoved,
       network: (online) => useDownloads.setState({ online }),
@@ -44,6 +51,8 @@ export default function App() {
       openAdd: (r) => setAddingRaw(initFromRequest(r)),
       selectLinks: (b) => setLinks(b),
       openMedia: (r) => setMedia(mediaFromRequest(r)),
+      openTorrent: openedByTheSystem,
+      queueFinished: (e) => setFinishing(e),
       captured: (e) =>
         e.refreshed
           ? s.toast("success", `Continuing ${e.fileName} with the new link.`)
@@ -75,12 +84,12 @@ export default function App() {
     };
     const onPaste = (e: ClipboardEvent) => {
       const t = e.clipboardData?.getData("text")?.trim() ?? "";
-      if (!modal() && !typing() && isLink(t)) setAdding(t);
+      if (!modal() && !typing() && (isLink(t) || isTorrent(t))) setAdding(t);
     };
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
       const t = (e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "").split("\n")[0].trim();
-      if (isLink(t)) setAdding(t);
+      if (isLink(t) || isTorrent(t)) setAdding(t);
     };
     const over = (e: DragEvent) => e.preventDefault();
     window.addEventListener("keydown", onKey);
@@ -105,7 +114,9 @@ export default function App() {
       </div>
       <StatusBar />
       {refreshing && <RefreshDialog id={refreshing} onClose={() => setRefreshing(null)} />}
-      {adding != null && <AddDialog initialUrl={adding.url} init={adding} onClose={() => setAddingRaw(null)} onVideo={(m) => { setAddingRaw(null); setMedia(m); }} />}
+      {adding != null && <AddDialog initialUrl={adding.url} init={adding} onClose={() => setAddingRaw(null)} onVideo={(m) => { setAddingRaw(null); setMedia(m); }} onTorrent={(t) => { setAddingRaw(null); setTorrent(t); }} />}
+      {torrent && <TorrentDialog source={torrent} onClose={() => setTorrent(null)} />}
+      {finishing && <FinishCountdown {...finishing} onDone={() => setFinishing(null)} onCancel={() => { void api.cancelFinish(); setFinishing(null); }} />}
       {media && <MediaDialog init={media} onClose={() => setMedia(null)} onDirect={(url) => { setMedia(null); setAddingRaw({ ...media, url }); }} />}
       {links && <SelectLinksDialog batch={links} onClose={() => setLinks(null)} />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}

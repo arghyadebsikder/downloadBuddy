@@ -58,6 +58,7 @@ async function main() {
   check(true, "app started: extension connected");
   const cdp = await chromium.connectOverCDP("http://127.0.0.1:9223");
   const app = cdp.contexts()[0].pages()[0];
+  await app.evaluate(() => localStorage.removeItem("lastDir")); // left by earlier runs
 
   // a big file is taken over by the app; the browser's own download disappears
   await link("big", `${SERVER}/file/50000000?seed=31&throttle=20m&disposition=big.bin`);

@@ -6,6 +6,7 @@ import { useDownloads } from "../store";
 import { browserName } from "../browsers";
 import type { BrowserRow, Preset, Settings } from "../types";
 import { ToolsPanel } from "./ToolsPanel";
+import { ScheduleTab } from "./ScheduleTab";
 import { Button, Dialog } from "./ui";
 
 export function SettingsDialog({ onClose }: { onClose(): void }) {
@@ -14,7 +15,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const toast = useDownloads((s) => s.toast);
   const [s, setS] = useState<Settings>(current);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<"general" | "browser" | "media">("general");
+  const [tab, setTab] = useState<"general" | "browser" | "media" | "schedule">("general");
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((p) => ({ ...p, [k]: v }));
   const submit = async () => {
     try { await save(s); toast("success", msg.settingsSaved); onClose(); } catch (e) { setErr(errText(e)); }
@@ -22,9 +23,9 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   return (
     <Dialog title="Settings" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit}>Save</Button></>}>
       <div className="tabs" role="tablist">
-        {(["general", "browser", "media"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : t === "browser" ? "Browser" : "Media"}</button>)}
+        {(["general", "browser", "media", "schedule"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : t === "browser" ? "Browser" : t === "media" ? "Media" : "Scheduler"}</button>)}
       </div>
-      {tab === "browser" ? <BrowserTab s={s} set={set} /> : tab === "media" ? <MediaTab s={s} set={set} /> : <>
+      {tab === "browser" ? <BrowserTab s={s} set={set} /> : tab === "media" ? <MediaTab s={s} set={set} /> : tab === "schedule" ? <ScheduleTab s={s} set={set} /> : <>
       <div className="field">
         <label htmlFor="s-dir">Download folder</label>
         <div className="with-btn">
@@ -53,6 +54,12 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
           <option value="tray">Minimise to tray</option><option value="quit">Quit</option>
         </select>
       </div>
+      <div className="field check"><label><input type="checkbox" checked={s.startWithSystem} onChange={(e) => set("startWithSystem", e.target.checked)} /> Start Download Buddy when I sign in (in the tray)</label></div>
+      <div className="field">
+        <label htmlFor="s-ratio">Torrents: keep uploading until this ratio (0 = don't upload after finishing)</label>
+        <input id="s-ratio" type="number" min={0} max={100} step={0.1} value={s.torrentRatio} onChange={(e) => set("torrentRatio", Math.max(0, +e.target.value || 0))} />
+      </div>
+      <div className="field check"><label><input type="checkbox" checked={s.torrentDht} onChange={(e) => set("torrentDht", e.target.checked)} /> Torrents: find peers without a tracker (DHT)</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.autoResume} onChange={(e) => set("autoResume", e.target.checked)} /> Continue unfinished downloads when the app starts</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.keepAwake} onChange={(e) => set("keepAwake", e.target.checked)} /> Keep the computer awake while downloading</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.verifyFiles} onChange={(e) => set("verifyFiles", e.target.checked)} /> Check finished files (checksum) when one is known</label></div>

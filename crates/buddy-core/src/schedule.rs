@@ -38,11 +38,16 @@ pub fn parse_time(s: &str) -> Option<NaiveTime> {
 pub fn due(rules: &[Schedule], last: NaiveDateTime, now: NaiveDateTime) -> Vec<Action> {
     let mut out: Vec<(NaiveDateTime, Action)> = vec![];
     for r in rules.iter().filter(|r| r.enabled) {
-        let Some(start) = parse_time(&r.start) else { continue };
+        let Some(start) = parse_time(&r.start) else {
+            continue;
+        };
         let stop = r.stop.as_deref().and_then(parse_time);
         // A rule that began yesterday can still have to stop today.
         for date in [now.date() - Duration::days(1), now.date()] {
-            if !r.days.contains(&(date.weekday().num_days_from_monday() as u8)) {
+            if !r
+                .days
+                .contains(&(date.weekday().num_days_from_monday() as u8))
+            {
                 continue;
             }
             let at = date.and_time(start);
@@ -88,22 +93,46 @@ mod tests {
         let r = [rule("01:00", None, &[0])];
         let start = vec![Action::Start(FinishAction::Sleep)];
         assert_eq!(due(&r, t("2026-12-14 00:59"), t("2026-12-14 01:00")), start);
-        assert_eq!(due(&r, t("2026-12-14 01:00"), t("2026-12-14 01:01")), vec![]);
-        assert_eq!(due(&r, t("2026-12-15 00:59"), t("2026-12-15 01:00")), vec![], "not on Tuesday");
+        assert_eq!(
+            due(&r, t("2026-12-14 01:00"), t("2026-12-14 01:01")),
+            vec![]
+        );
+        assert_eq!(
+            due(&r, t("2026-12-15 00:59"), t("2026-12-15 01:00")),
+            vec![],
+            "not on Tuesday"
+        );
     }
 
     #[test]
     fn overnight_rules_stop_the_next_day() {
         let r = [rule("23:00", Some("06:00"), &[0])];
-        assert_eq!(due(&r, t("2026-12-15 05:59"), t("2026-12-15 06:00")), vec![Action::Stop]);
-        assert_eq!(due(&r, t("2026-12-14 05:59"), t("2026-12-14 06:00")), vec![], "Sunday had no start");
+        assert_eq!(
+            due(&r, t("2026-12-15 05:59"), t("2026-12-15 06:00")),
+            vec![Action::Stop]
+        );
+        assert_eq!(
+            due(&r, t("2026-12-14 05:59"), t("2026-12-14 06:00")),
+            vec![],
+            "Sunday had no start"
+        );
     }
 
     #[test]
     fn disabled_or_broken_rules_do_nothing() {
         let mut r = rule("01:00", None, &[0]);
         r.enabled = false;
-        assert_eq!(due(&[r], t("2026-12-14 00:00"), t("2026-12-14 02:00")), vec![]);
-        assert_eq!(due(&[rule("25:00", None, &[0])], t("2026-12-14 00:00"), t("2026-12-14 02:00")), vec![]);
+        assert_eq!(
+            due(&[r], t("2026-12-14 00:00"), t("2026-12-14 02:00")),
+            vec![]
+        );
+        assert_eq!(
+            due(
+                &[rule("25:00", None, &[0])],
+                t("2026-12-14 00:00"),
+                t("2026-12-14 02:00")
+            ),
+            vec![]
+        );
     }
 }

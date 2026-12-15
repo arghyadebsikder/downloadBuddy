@@ -30,7 +30,7 @@ export interface DownloadView {
   createdAt: number;
   completedAt: number | null;
   source: string | null;
-  kind: "http" | "stream" | "media";
+  kind: "http" | "stream" | "media" | "torrent";
   stage: string | null;
   thumbnail: string | null;
   live: boolean;
@@ -108,6 +108,30 @@ export interface Settings {
   mediaSubs: boolean;
   mediaCookies: boolean;
   ytdlpAutoUpdate: boolean;
+  torrentRatio: number;
+  torrentDht: boolean;
+  schedules: Schedule[];
+  startWithSystem: boolean;
+}
+
+export type FinishAction = "nothing" | "quit" | "sleep" | "shutdown";
+
+export interface Schedule {
+  enabled: boolean;
+  /** "HH:MM" */
+  start: string;
+  stop: string | null;
+  /** 0 = Monday */
+  days: number[];
+  onFinish: FinishAction;
+}
+
+export interface TorrentInfo {
+  name: string;
+  infoHash: string;
+  files: { index: number; path: string; size: number }[];
+  total: number;
+  torrentPath: string;
 }
 
 export type Preset = "best" | "p1080" | "p720" | "p480" | "audioMp3" | "audioM4a";

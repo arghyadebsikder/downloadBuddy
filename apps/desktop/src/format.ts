@@ -35,6 +35,9 @@ export const percent = (done: number, size: number | null) =>
 
 export const isLink = (s: string) => /^https?:\/\/\S+$/i.test(s.trim());
 
+/** A magnet link, or a link or path ending in .torrent. */
+export const isTorrent = (s: string) => /^magnet:\?\S+$/i.test(s.trim()) || /\.torrent(\?\S*)?$/i.test(s.trim());
+
 /** "Retrying in 12 s" style countdown from an absolute unix time. */
 export const secondsUntil = (ts: number | null, now = Date.now() / 1000) => (ts == null ? null : Math.max(0, Math.ceil(ts - now)));
 

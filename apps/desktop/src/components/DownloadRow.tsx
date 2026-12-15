@@ -61,6 +61,8 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
   let status: React.ReactNode;
   if (v.state === "downloading" && v.live) {
     status = <span className="badge live" style={{ "--c": "var(--st-error)" } as React.CSSProperties}>● Recording {formatSize(v.downloaded)}</span>;
+  } else if (v.state === "downloading" && v.kind === "torrent" && /peers$/.test(v.stage ?? "")) {
+    status = <StatusBadge state="downloading" detail={`${pct ?? 0}% · ${v.stage}`} />;
   } else if (v.state === "downloading" && v.stage) {
     status = <StatusBadge state="verifying" detail={v.stage} />;
   } else if (v.state === "downloading") {

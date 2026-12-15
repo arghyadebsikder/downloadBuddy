@@ -38,6 +38,8 @@ pub struct Config {
     pub torrent_dht: bool,
     /// Timed rules for the queue.
     pub schedules: Vec<crate::schedule::Schedule>,
+    /// Desktop: start (in the tray) when the user signs in.
+    pub start_with_system: bool,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
@@ -82,6 +84,7 @@ impl Default for Config {
             torrent_ratio: 1.0,
             torrent_dht: true,
             schedules: vec![],
+            start_with_system: false,
             data_dir: None,
         }
     }
@@ -121,7 +124,11 @@ impl Config {
             return Err("The torrent upload ratio must be between 0 and 100.".into());
         }
         let time = |t: &str| crate::schedule::parse_time(t).is_some();
-        if self.schedules.iter().any(|r| !time(&r.start) || r.stop.as_deref().is_some_and(|s| !time(s))) {
+        if self
+            .schedules
+            .iter()
+            .any(|r| !time(&r.start) || r.stop.as_deref().is_some_and(|s| !time(s)))
+        {
             return Err("Schedule times must look like 01:00.".into());
         }
         std::fs::create_dir_all(&self.download_dir)

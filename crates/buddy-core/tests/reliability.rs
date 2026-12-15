@@ -422,13 +422,26 @@ async fn pause_and_remove_do_not_leave_files() {
 #[tokio::test]
 async fn a_schedule_starts_the_queue_and_says_when_it_is_done() {
     use buddy_core::schedule::{Action, FinishAction};
-    let s = format!("http://{}", test_server::serve(([127, 0, 0, 1], 0).into()).await);
+    let s = format!(
+        "http://{}",
+        test_server::serve(([127, 0, 0, 1], 0).into()).await
+    );
     let dir = tempfile::tempdir().unwrap();
-    let (h, mut rx) = Engine::start(Config { download_dir: dir.path().into(), ..Default::default() });
+    let (h, mut rx) = Engine::start(Config {
+        download_dir: dir.path().into(),
+        ..Default::default()
+    });
 
     // With nothing to do, a start must not end in "shut down".
-    h.run_schedule(Action::Start(FinishAction::Shutdown)).unwrap();
-    let id = h.add(AddRequest { url: format!("{s}/file/200000?seed=3"), ..Default::default() }).await.unwrap();
+    h.run_schedule(Action::Start(FinishAction::Shutdown))
+        .unwrap();
+    let id = h
+        .add(AddRequest {
+            url: format!("{s}/file/200000?seed=3"),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     h.run_schedule(Action::Start(FinishAction::Sleep)).unwrap();
 
     let action = tokio::time::timeout(std::time::Duration::from_secs(20), async {
@@ -441,5 +454,8 @@ async fn a_schedule_starts_the_queue_and_says_when_it_is_done() {
     .await
     .expect("no QueueFinished");
     assert_eq!(action, FinishAction::Sleep);
-    assert_eq!(h.list().await.iter().find(|v| v.id == id).unwrap().state, State::Completed);
+    assert_eq!(
+        h.list().await.iter().find(|v| v.id == id).unwrap().state,
+        State::Completed
+    );
 }

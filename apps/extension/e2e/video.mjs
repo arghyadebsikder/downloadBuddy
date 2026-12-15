@@ -34,6 +34,7 @@ async function main() {
   check(true, "extension connected to the app");
   const cdp = await chromium.connectOverCDP("http://127.0.0.1:9224");
   const app = cdp.contexts()[0].pages()[0];
+  await app.evaluate(() => localStorage.removeItem("lastDir")); // left by earlier runs
 
   // a page with a video that loads an HLS stream
   const page = await ctx.newPage();

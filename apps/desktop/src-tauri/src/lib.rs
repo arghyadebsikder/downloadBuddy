@@ -20,12 +20,18 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
+mod system;
+
 struct App {
     engine: EngineHandle,
     cfg: Arc<Mutex<Config>>,
     data_dir: PathBuf,
     ipc: Mutex<Option<IpcHandle>>,
     ctx: Arc<Ctx>,
+    /// A magnet link or .torrent file the app was started with, until the window asks for it.
+    opened: Mutex<Option<String>>,
+    /// Bumped to cancel a pending "sleep / shut down when done".
+    finish_round: std::sync::atomic::AtomicU64,
 }
 
 /// What browser requests do inside the window.
@@ -261,6 +267,39 @@ async fn tools_install(
     Ok(app.engine.tools_status().await)
 }
 
+// ---------- torrents ----------
+
+#[tauri::command]
+async fn torrent_info(app: TState<'_, App>, source: String) -> R<torrent::TorrentInfo> {
+    let s = system::torrent_source(&source)
+        .await
+        .map_err(|m| err("E_TORRENT", m))?;
+    Ok(app.engine.torrent_info(s).await?)
+}
+
+#[tauri::command]
+async fn torrent_add(
+    app: TState<'_, App>,
+    info: torrent::TorrentInfo,
+    files: Option<Vec<usize>>,
+    dir: Option<String>,
+) -> R<String> {
+    let req = torrent::request(&info, files, vec![], dir.map(PathBuf::from), None);
+    Ok(app.engine.add(req).await?.to_string())
+}
+
+/// What the app was opened with (a magnet link or .torrent file), once.
+#[tauri::command]
+fn take_opened(app: TState<'_, App>) -> Option<String> {
+    app.opened.lock().unwrap().take()
+}
+
+#[tauri::command]
+fn cancel_finish(app: TState<'_, App>) {
+    app.finish_round
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 #[tauri::command]
 fn pause(app: TState<'_, App>, ids: Vec<DownloadId>) -> R<()> {
     Ok(app.engine.pause(ids)?)
@@ -363,7 +402,7 @@ fn get_settings(app: TState<'_, App>) -> Config {
 }
 
 #[tauri::command]
-fn set_settings(app: TState<'_, App>, settings: Config) -> R<Config> {
+fn set_settings(handle: AppHandle, app: TState<'_, App>, settings: Config) -> R<Config> {
     let mut c = Config {
         data_dir: Some(app.data_dir.clone()),
         ..settings
@@ -372,6 +411,7 @@ fn set_settings(app: TState<'_, App>, settings: Config) -> R<Config> {
     c.save(&app.data_dir.join("settings.json"))
         .map_err(|e| err("E_SETTINGS", format!("Couldn't save settings: {e}")))?;
     app.engine.set_config(c.clone())?;
+    system::set_autostart(&handle, c.start_with_system);
     *app.cfg.lock().unwrap() = c.clone();
     if let Some(ipc) = app.ipc.lock().unwrap().as_ref() {
         ipc.settings_changed(&c); // browsers pick up changes made here
@@ -430,6 +470,7 @@ fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
                     update_window(&app, &items, &sizes);
                     let _ = app.emit("buddy://progress", items);
                 }
+                Event::QueueFinished { action } => finish_later(&app, action),
                 Event::Removed { id } => {
                     sizes.remove(&id);
                     let _ = app.emit("buddy://removed", json!({ "id": id }));
@@ -437,6 +478,35 @@ fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
             }
         }
     });
+}
+
+/// Gives the user 60 seconds to stop a schedule's "quit / sleep / shut down when done".
+fn finish_later(app: &AppHandle, action: schedule::FinishAction) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let round = app.state::<App>().finish_round.fetch_add(1, SeqCst) + 1;
+    show_main(app);
+    let _ = app.emit(
+        "buddy://queue-finished",
+        json!({ "action": action, "seconds": 60 }),
+    );
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if app.state::<App>().finish_round.load(SeqCst) != round {
+            return;
+        }
+        match action {
+            schedule::FinishAction::Quit => quit(&app),
+            a => system::power(a),
+        }
+    });
+}
+
+/// A magnet link or .torrent file handed to the app by the system.
+fn open_torrent(app: &AppHandle, source: String) {
+    *app.state::<App>().opened.lock().unwrap() = Some(source);
+    show_main(app);
+    let _ = app.emit("buddy://open-torrent", ());
 }
 
 fn update_window(app: &AppHandle, items: &[ProgressItem], sizes: &HashMap<DownloadId, u64>) {
@@ -533,12 +603,19 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !args.iter().any(|a| a == "--background") {
+            if let Some(s) = system::torrent_arg(&args) {
+                open_torrent(app, s);
+            } else if !args.iter().any(|a| a == "--background") {
                 show_main(app)
             }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
         .setup(|app| {
             let data_dir = std::env::var_os("BUDDY_DATA_DIR")
                 .map(PathBuf::from)
@@ -563,6 +640,8 @@ pub fn run() {
                 data_dir: data_dir.clone(),
                 ipc: Mutex::new(None),
                 ctx: ctx.clone(),
+                opened: Mutex::new(system::torrent_arg(&std::env::args().collect::<Vec<_>>())),
+                finish_round: Default::default(),
             });
             forward(app.handle().clone(), rx);
             setup_tray(app.handle())?;
@@ -580,6 +659,17 @@ pub fn run() {
                 let engine = app.state::<App>().engine.clone();
                 tauri::async_runtime::spawn(async move {
                     engine.update_tools_if_due().await;
+                });
+            }
+            // macOS delivers magnet links as events rather than arguments.
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let handle = app.handle().clone();
+                app.deep_link().on_open_url(move |e| {
+                    if let Some(u) = e.urls().first() {
+                        open_torrent(&handle, u.to_string());
+                    }
                 });
             }
             // Started by the browser extension: stay in the tray until the user opens the window.
@@ -629,7 +719,11 @@ pub fn run() {
             stream_add,
             stop_recording,
             tools_status,
-            tools_install
+            tools_install,
+            torrent_info,
+            torrent_add,
+            take_opened,
+            cancel_finish
         ])
         .run(tauri::generate_context!())
         .expect("error while running Download Buddy");
