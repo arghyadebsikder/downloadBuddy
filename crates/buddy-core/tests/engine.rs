@@ -164,7 +164,7 @@ async fn failures_and_queue() {
     assert_eq!(e.code, "E_HTTP_404");
     assert!(h.add(req("ftp://x/y".into())).await.is_err());
     // with max_active = 1 the second download waits its turn but both finish
-    let a = h.add(req(format!("{base}/file/3000000?seed=1&throttle=3m"))).await.unwrap();
+    let a = h.add(req(format!("{base}/file/8000000?seed=1&throttle=500k"))).await.unwrap();
     let b = h.add(req(format!("{base}/file/1000?seed=2"))).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     let l = h.list().await;
