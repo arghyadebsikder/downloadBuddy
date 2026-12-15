@@ -390,7 +390,7 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
     if let Some(r) = j.rate {
         a.extend(["--limit-rate".into(), r.to_string()]);
     }
-    a.extend(["-P".into(), j.dir.to_string_lossy().into_owned(), "-o".into(), format!("{stem}.%(ext)s")]);
+    a.extend(["-P".into(), j.dir.to_string_lossy().into_owned(), "-o".into(), if stem.is_empty() { "%(title).150B.%(ext)s".into() } else { format!("{stem}.%(ext)s") }]);
     add_request_options(&mut a, cookies, &j.headers);
     a.push("--".into());
     a.push(j.url.clone());
