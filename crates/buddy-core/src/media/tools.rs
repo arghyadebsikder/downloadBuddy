@@ -83,7 +83,7 @@ pub fn source(t: Tool) -> Option<Source> {
                 url: format!("{gh}/denoland/deno/releases/latest/download/{file}"),
                 sums_url: format!("{gh}/denoland/deno/releases/latest/download/{file}.sha256sum"),
                 file: file.into(),
-                zip_entries: vec![("deno".into(), Tool::Deno.exe())],
+                zip_entries: vec![(Tool::Deno.exe(), Tool::Deno.exe())],
             })
         }
         _ => None,
@@ -178,6 +178,13 @@ pub fn checksum_for(list: &str, file: &str) -> Option<String> {
             }
         }
     }
+    // PowerShell's Get-FileHash layout (Deno on Windows): "Hash : <SHA256>" then "Path : …\<name>".
+    let field = |key: &str| list.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim()));
+    if let (Some(h), Some(p)) = (field("Hash"), field("Path")) {
+        if is_hash(h) && p.rsplit(['\\', '/']).next() == Some(file) {
+            return Some(h.to_lowercase());
+        }
+    }
     let toks: Vec<&str> = list.split_whitespace().collect();
     if toks.len() <= 2 && toks.first().is_some_and(|h| is_hash(h)) {
         return Some(toks[0].to_lowercase());
@@ -243,10 +250,9 @@ pub async fn install_from(
         replace(&tmp, &dest).await?;
     } else {
         let (z, d, entries) = (tmp.clone(), dir.clone(), src.zip_entries.clone());
-        tokio::task::spawn_blocking(move || unzip(&z, &d, &entries))
-            .await
-            .map_err(|e| BuddyError::Io(e.to_string()))??;
+        let unpacked = tokio::task::spawn_blocking(move || unzip(&z, &d, &entries)).await;
         let _ = tokio::fs::remove_file(&tmp).await;
+        unpacked.map_err(|e| BuddyError::Io(e.to_string()))??;
     }
     #[cfg(unix)]
     {
@@ -330,7 +336,10 @@ mod tests {
         assert_eq!(checksum_for(&list, "yt-dlp.exe"), Some(h.clone()));
         assert_eq!(checksum_for(&list, "nope"), None);
         assert_eq!(checksum_for(&format!("{h} *file.zip\n"), "file.zip"), Some(h.clone()));
-        assert_eq!(checksum_for(&format!("{h}\n"), "whatever.zip"), Some(h));
+        assert_eq!(checksum_for(&format!("{h}\n"), "whatever.zip"), Some(h.clone()));
+        let ps = format!("\r\nAlgorithm : SHA256\r\nHash      : {}\r\nPath      : C:\\a\\x\\deno.zip\r\n", h.to_uppercase());
+        assert_eq!(checksum_for(&ps, "deno.zip"), Some(h));
+        assert_eq!(checksum_for(&ps, "other.zip"), None);
     }
 
     #[test]
