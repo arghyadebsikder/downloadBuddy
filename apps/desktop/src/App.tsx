@@ -4,20 +4,25 @@ import { AddDialog } from "./components/AddDialog";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { DownloadList } from "./components/DownloadList";
 import { RefreshDialog } from "./components/RefreshDialog";
+import { SelectLinksDialog } from "./components/SelectLinksDialog";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { Toolbar } from "./components/Toolbar";
 import { Button, Dialog, Toasts } from "./components/ui";
+import { browserName, initFromRequest, type AddInit } from "./browsers";
 import { isLink } from "./format";
 import { msg } from "./messages";
 import { useDownloads } from "./store";
+import type { AddBatch } from "./types";
 
 let listening = false; // register the Tauri listeners once, even under StrictMode
 
 export default function App() {
   const st = useDownloads();
-  const [adding, setAdding] = useState<string | null>(null);
+  const [adding, setAddingRaw] = useState<AddInit | null>(null);
+  const setAdding = (url: string) => setAddingRaw({ url });
+  const [links, setLinks] = useState<AddBatch | null>(null);
   const [settings, setSettings] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const [refreshing, setRefreshing] = useState<string | null>(null);
@@ -34,6 +39,12 @@ export default function App() {
       network: (online) => useDownloads.setState({ online }),
       notice: (_id, message) => s.toast("info", message),
       trayHint: () => s.toast("info", msg.trayHint),
+      openAdd: (r) => setAddingRaw(initFromRequest(r)),
+      selectLinks: (b) => setLinks(b),
+      captured: (e) =>
+        e.refreshed
+          ? s.toast("success", `Continuing ${e.fileName} with the new link.`)
+          : s.toast("info", `Captured from ${browserName(e.browser)}: ${e.fileName}`, { label: "Undo", run: () => useDownloads.getState().remove([e.id], true) }),
     });
   }, []);
 
@@ -91,7 +102,8 @@ export default function App() {
       </div>
       <StatusBar />
       {refreshing && <RefreshDialog id={refreshing} onClose={() => setRefreshing(null)} />}
-      {adding != null && <AddDialog initialUrl={adding} onClose={() => setAdding(null)} />}
+      {adding != null && <AddDialog initialUrl={adding.url} init={adding} onClose={() => setAddingRaw(null)} />}
+      {links && <SelectLinksDialog batch={links} onClose={() => setLinks(null)} />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
       {removing && doomed.length > 0 && (
         <Dialog

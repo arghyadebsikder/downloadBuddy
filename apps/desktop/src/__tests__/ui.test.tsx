@@ -11,6 +11,8 @@ import { AddDialog } from "../components/AddDialog";
 import { SegmentMap } from "../components/DetailsPanel";
 import { DownloadRow } from "../components/DownloadRow";
 import { RefreshDialog } from "../components/RefreshDialog";
+import { SelectLinksDialog } from "../components/SelectLinksDialog";
+import { headersOf, kindOf } from "../browsers";
 import { Sidebar } from "../components/Sidebar";
 import { formatEta, formatSize, formatWhen } from "../format";
 import { useDownloads } from "../store";
@@ -21,7 +23,7 @@ const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   state: "downloading", error: null, waitReason: null, attempt: 0, retryAt: null, verifyProgress: null, connectionsActive: 8, resumable: true,
   speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, ...o,
 });
-const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false };
+const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false };
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 afterEach(cleanup);
@@ -154,5 +156,34 @@ describe("v0.2 screens", () => {
     const { container } = render(<SegmentMap size={100} segs={[{ start: 0, end: 49, done: 50, active: false }, { start: 50, end: 99, done: 10, active: true }]} />);
     expect(container.querySelectorAll(".seg").length).toBe(2);
     expect(container.querySelector(".seg.active")).toBeTruthy();
+  });
+});
+
+describe("v0.3 screens", () => {
+  it("builds request headers and classifies links", () => {
+    expect(headersOf({ cookies: " a=1; b=2 ", referrer: "http://x/", userAgent: "UA" })).toEqual([["Cookie", "a=1; b=2"], ["Referer", "http://x/"], ["User-Agent", "UA"]]);
+    expect(headersOf({ cookies: "", userAgent: "" })).toEqual([]);
+    expect(kindOf("http://h/a/Movie.MP4?x=1")).toBe("video");
+    expect(kindOf("http://h/files.tar.gz")).toBe("archive");
+    expect(kindOf("http://h/page")).toBe("other");
+  });
+
+  it("select-links filters, selects all matching and adds with the browser's headers", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.addDownload).mockResolvedValue("id");
+    const links = [
+      { url: "http://h/a.zip", text: "Archive A" },
+      { url: "http://h/b.zip", text: "" },
+      { url: "http://h/c.mp4", text: "Clip" },
+      { url: "http://h/a.zip", text: "duplicate" },
+    ];
+    render(<SelectLinksDialog batch={{ links, cookies: "s=1", referrer: "http://h/", userAgent: "UA", browser: "chrome" }} onClose={() => {}} />);
+    expect(screen.getAllByRole("listitem").length).toBe(3); // duplicates are merged
+    fireEvent.click(screen.getByText(/^Archives/));
+    expect(screen.getAllByRole("listitem").length).toBe(2);
+    fireEvent.click(screen.getByLabelText(/Select all matching/));
+    fireEvent.click(screen.getByText("Download 2 files"));
+    await waitFor(() => expect(api.addDownload).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.addDownload).mock.calls[0][0]).toMatchObject({ url: "http://h/a.zip", start: true, source: "chrome", headers: [["Cookie", "s=1"], ["Referer", "http://h/"], ["User-Agent", "UA"]] });
   });
 });

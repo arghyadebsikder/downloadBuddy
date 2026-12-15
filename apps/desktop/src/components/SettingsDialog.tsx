@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { Check, Globe, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api, errText } from "../api";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
-import type { Settings } from "../types";
+import { browserName } from "../browsers";
+import type { BrowserRow, Settings } from "../types";
 import { Button, Dialog } from "./ui";
 
 export function SettingsDialog({ onClose }: { onClose(): void }) {
@@ -11,12 +13,17 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const toast = useDownloads((s) => s.toast);
   const [s, setS] = useState<Settings>(current);
   const [err, setErr] = useState("");
+  const [tab, setTab] = useState<"general" | "browser">("general");
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((p) => ({ ...p, [k]: v }));
   const submit = async () => {
     try { await save(s); toast("success", msg.settingsSaved); onClose(); } catch (e) { setErr(errText(e)); }
   };
   return (
     <Dialog title="Settings" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit}>Save</Button></>}>
+      <div className="tabs" role="tablist">
+        {(["general", "browser"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : "Browser"}</button>)}
+      </div>
+      {tab === "browser" ? <BrowserTab s={s} set={set} /> : <>
       <div className="field">
         <label htmlFor="s-dir">Download folder</label>
         <div className="with-btn">
@@ -61,7 +68,44 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <label htmlFor="s-rt">Read timeout (seconds)</label>
         <input id="s-rt" type="number" min={1} max={600} value={s.readTimeoutS} onChange={(e) => set("readTimeoutS", Math.max(1, +e.target.value || 60))} />
       </div>
+      </>}
       {err && <div className="info bad">{err}</div>}
     </Dialog>
+  );
+}
+
+function BrowserTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void }) {
+  const [rows, setRows] = useState<BrowserRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.checkBrowsers().then(setRows).catch(() => setRows([])); }, []);
+  const chip = (r: BrowserRow) =>
+    r.sandboxed ? <span className="chip warn"><TriangleAlert size={12} />Not available for sandboxed browsers</span>
+    : !r.registered ? <span className="chip bad"><TriangleAlert size={12} />Not registered</span>
+    : r.extensionSeen ? <span className="chip ok"><Check size={12} />Ready</span>
+    : <span className="chip warn"><TriangleAlert size={12} />Extension not detected</span>;
+  return (
+    <>
+      <p className="muted" style={{ margin: 0 }}>Install the Download Buddy extension in your browser to capture downloads automatically.</p>
+      <div className="browsers">
+        {rows == null && <span className="muted">Checking…</span>}
+        {rows?.length === 0 && <span className="muted">No supported browser found.</span>}
+        {rows?.map((r) => <div key={r.id} className="brow"><Globe size={16} /><span style={{ flex: 1 }}>{browserName(r.id) === "your browser" ? r.name : r.name}</span>{chip(r)}</div>)}
+      </div>
+      <div><Button loading={busy} onClick={async () => { setBusy(true); try { setRows(await api.repairIntegration()); } finally { setBusy(false); } }}>Repair integration</Button></div>
+      <div className="field check"><label><input type="checkbox" checked={s.askBeforeCaptured} onChange={(e) => set("askBeforeCaptured", e.target.checked)} /> Ask before starting captured downloads</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.capturePrivate} onChange={(e) => set("capturePrivate", e.target.checked)} /> Also capture downloads from private windows</label></div>
+      <div className="field">
+        <label htmlFor="s-min">Capture files larger than (MB)</label>
+        <input id="s-min" type="number" min={0} value={Math.round(s.captureMinSize / 1048576)} onChange={(e) => set("captureMinSize", Math.max(0, +e.target.value || 0) * 1048576)} />
+      </div>
+      <div className="field">
+        <label htmlFor="s-ext">File types to capture (separated by spaces)</label>
+        <input id="s-ext" type="text" value={s.captureExtensions.join(" ")} onChange={(e) => set("captureExtensions", e.target.value.toLowerCase().split(/[\s,]+/).filter(Boolean))} />
+      </div>
+      <div className="field">
+        <label htmlFor="s-ex">Sites that are never captured (one per line, e.g. *.mybank.com)</label>
+        <textarea id="s-ex" rows={3} value={s.captureExcludedSites.join("\n")} onChange={(e) => set("captureExcludedSites", e.target.value.split(/\n/).map((x) => x.trim()).filter(Boolean))} />
+      </div>
+    </>
   );
 }

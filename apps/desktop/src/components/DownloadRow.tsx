@@ -1,7 +1,8 @@
 import clsx from "clsx";
-import { File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Package } from "lucide-react";
+import { Globe, File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Package } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatEta, formatSize, formatSpeed, formatWhen, percent, secondsUntil } from "../format";
+import { browserName } from "../browsers";
 import { msg } from "../messages";
 import type { DownloadView } from "../types";
 import { Button, ProgressBar, StatusBadge } from "./ui";
@@ -77,7 +78,7 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
     <div className={clsx("row", selected && "selected", dropMark && "drop")} style={style} data-state={v.state} role="row" aria-selected={selected} draggable={draggable} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onClick={onSelect} onDoubleClick={onOpen} onContextMenu={onMenu}>
       <span className="ficon"><FileIcon name={displayName(v)} /></span>
       <div className="name">
-        <span className="t" title={displayName(v)}>{displayName(v)}</span>
+        <span className="t" title={displayName(v)}>{displayName(v)}{v.source && v.source !== "manual" && <span className="src" title={`Captured from ${browserName(v.source)}`}><Globe size={12} /></span>}</span>
         {(v.state === "failed" || v.state === "linkExpired" || (v.state === "waiting" && v.error)) && v.error ? <span className={v.state === "failed" ? "err" : "err warn"} title={v.error.message}>{v.error.message}</span> : bar}
       </div>
       <span className="num">{v.size != null ? formatSize(v.size) : "—"}</span>

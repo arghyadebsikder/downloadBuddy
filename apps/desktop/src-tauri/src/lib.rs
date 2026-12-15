@@ -1,8 +1,17 @@
 //! Desktop shell: thin Tauri commands around buddy-core, an event forwarder, tray and window handling.
+use buddy_core::ipc::{
+    handlers::{Ctx, Hooks},
+    protocol::{AddBatch, RequestContext},
+    server::IpcHandle,
+};
 use buddy_core::*;
 use serde::Serialize;
 use serde_json::json;
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -13,8 +22,67 @@ use tauri_plugin_opener::OpenerExt;
 
 struct App {
     engine: EngineHandle,
-    cfg: Mutex<Config>,
+    cfg: Arc<Mutex<Config>>,
     data_dir: PathBuf,
+    ipc: Mutex<Option<IpcHandle>>,
+    ctx: Arc<Ctx>,
+}
+
+/// What browser requests do inside the window.
+struct UiHooks(AppHandle);
+
+impl Hooks for UiHooks {
+    fn open_app(&self, view: Option<String>) {
+        show_main(&self.0);
+        let _ = self.0.emit("buddy://navigate", json!({ "view": view }));
+    }
+    fn open_add(&self, req: RequestContext) {
+        show_main(&self.0);
+        let _ = self.0.emit("buddy://open-add", req);
+    }
+    fn select_links(&self, batch: AddBatch) {
+        show_main(&self.0);
+        let _ = self.0.emit("buddy://select-links", batch);
+    }
+    fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool) {
+        let _ = self.0.emit(
+            "buddy://captured",
+            json!({ "id": id, "fileName": file_name, "browser": browser, "refreshed": refreshed }),
+        );
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserRow {
+    #[serde(flatten)]
+    b: registrar::BrowserStatus,
+    /// The extension said hello during this run.
+    extension_seen: bool,
+}
+
+fn browser_rows(app: &App) -> Vec<BrowserRow> {
+    let seen = app.ctx.seen_browsers();
+    registrar::check_hosts(&app.data_dir, &registrar::host_exe())
+        .into_iter()
+        .filter(|b| b.installed || b.registered)
+        .map(|b| BrowserRow {
+            extension_seen: seen.iter().any(|s| s == b.id),
+            b,
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn check_browsers(app: TState<'_, App>) -> Vec<BrowserRow> {
+    browser_rows(&app)
+}
+
+/// Re-runs the host registration (the "Repair integration" button).
+#[tauri::command]
+fn repair_integration(app: TState<'_, App>) -> Vec<BrowserRow> {
+    registrar::register_hosts(&app.data_dir, &registrar::host_exe());
+    browser_rows(&app)
 }
 
 #[derive(Serialize)]
@@ -174,6 +242,9 @@ fn set_settings(app: TState<'_, App>, settings: Config) -> R<Config> {
         .map_err(|e| err("E_SETTINGS", format!("Couldn't save settings: {e}")))?;
     app.engine.set_config(c.clone())?;
     *app.cfg.lock().unwrap() = c.clone();
+    if let Some(ipc) = app.ipc.lock().unwrap().as_ref() {
+        ipc.settings_changed(&c); // browsers pick up changes made here
+    }
     Ok(c)
 }
 
@@ -330,8 +401,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--background") {
+                show_main(app)
+            }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -347,13 +420,34 @@ pub fn run() {
             let mut cfg = Config::load(&data_dir.join("settings.json"));
             cfg.data_dir = Some(data_dir.clone());
             let (engine, rx) = tauri::async_runtime::block_on(async { Engine::start(cfg.clone()) });
+            let cfg = Arc::new(Mutex::new(cfg));
+            let ctx = Ctx::new(
+                engine.clone(),
+                cfg.clone(),
+                Arc::new(UiHooks(app.handle().clone())),
+            );
             app.manage(App {
                 engine,
-                cfg: Mutex::new(cfg),
-                data_dir,
+                cfg,
+                data_dir: data_dir.clone(),
+                ipc: Mutex::new(None),
+                ctx: ctx.clone(),
             });
             forward(app.handle().clone(), rx);
             setup_tray(app.handle())?;
+            // Browser integration: tell browsers where buddy-host is, then listen for it.
+            registrar::register_hosts(&data_dir, &registrar::host_exe());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                match buddy_core::ipc::server::serve(&data_dir, ctx).await {
+                    Ok(h) => *handle.state::<App>().ipc.lock().unwrap() = Some(h),
+                    Err(e) => eprintln!("browser integration unavailable: {e}"),
+                }
+            });
+            // Started by the browser extension: stay in the tray until the user opens the window.
+            if !std::env::args().any(|a| a == "--background") {
+                show_main(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|w, ev| {
@@ -374,6 +468,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            check_browsers,
+            repair_integration,
             probe_url,
             add_download,
             pause,

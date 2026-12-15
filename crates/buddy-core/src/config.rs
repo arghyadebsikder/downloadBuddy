@@ -19,9 +19,23 @@ pub struct Config {
     pub read_timeout_s: u64,
     pub speed_limit: Option<u64>, // bytes/s
     pub category_folders: bool,
+    /// Browser integration (v0.3): defaults sent to the extension, and whether captures ask first.
+    pub ask_before_captured: bool,
+    pub capture_extensions: Vec<String>,
+    pub capture_min_size: u64,
+    pub capture_excluded_sites: Vec<String>,
+    pub capture_private: bool,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
+}
+
+/// File types the browser extension captures by default.
+pub fn default_capture_extensions() -> Vec<String> {
+    "zip rar 7z gz tgz bz2 xz tar iso img exe msi dmg pkg deb rpm apk appimage mp4 mkv avi mov webm flv wmv mp3 flac wav m4a aac ogg pdf epub doc docx xls xlsx ppt pptx"
+        .split(' ')
+        .map(String::from)
+        .collect()
 }
 
 impl Default for Config {
@@ -42,6 +56,11 @@ impl Default for Config {
             read_timeout_s: 60,
             speed_limit: None,
             category_folders: false,
+            ask_before_captured: false,
+            capture_extensions: default_capture_extensions(),
+            capture_min_size: 1_048_576,
+            capture_excluded_sites: vec![],
+            capture_private: false,
             data_dir: None,
         }
     }

@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "buddy-core",
  "fastrand",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -398,6 +398,16 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "winreg 0.55.0",
+]
+
+[[package]]
+name = "buddy-host"
+version = "0.3.0"
+dependencies = [
+ "dirs 6.0.0",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -980,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "download-buddy"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "buddy-core",
  "dirs 6.0.0",
@@ -1041,7 +1051,7 @@ dependencies = [
  "rustc_version",
  "toml",
  "vswhom",
- "winreg",
+ "winreg 0.56.0",
 ]
 
 [[package]]
@@ -4129,7 +4139,7 @@ dependencies = [
 
 [[package]]
 name = "test-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5145,6 +5155,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winreg"
+version = "0.55.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
+dependencies = [
+ "cfg-if",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

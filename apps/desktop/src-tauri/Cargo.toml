@@ -1,6 +1,6 @@
 [package]
 name = "download-buddy"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -20,3 +20,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 dirs = "6"
+
+[features]
+# `pnpm tauri build` turns this on: the window loads the bundled UI instead of the dev server.
+custom-protocol = ["tauri/custom-protocol"]

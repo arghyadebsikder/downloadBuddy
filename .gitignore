@@ -8,3 +8,4 @@ dist
 /apps/extension/.output
 /apps/extension/.wxt
 /work
+/apps/desktop/src-tauri/binaries

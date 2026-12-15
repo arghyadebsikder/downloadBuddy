@@ -1,0 +1,225 @@
+//! One function per message type. Transport-agnostic: the desktop pipe/socket server and the
+//! Android HTTP bridge both call `handle`.
+use super::protocol::*;
+use crate::capture::{self, CaptureDecision};
+use crate::{http, AddRequest, Config, DownloadId, EngineHandle, State};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+/// What the app does in response (open a dialog, show a toast…). Implemented by the desktop shell.
+pub trait Hooks: Send + Sync {
+    fn open_app(&self, view: Option<String>);
+    fn open_add(&self, req: RequestContext);
+    fn select_links(&self, batch: AddBatch);
+    fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool);
+}
+
+pub struct Ctx {
+    pub engine: EngineHandle,
+    pub cfg: Arc<Mutex<Config>>,
+    pub hooks: Arc<dyn Hooks>,
+    /// Browsers whose extension said hello during this run (for the Settings status chips).
+    pub seen: Mutex<HashMap<String, i64>>,
+}
+
+impl Ctx {
+    pub fn new(engine: EngineHandle, cfg: Arc<Mutex<Config>>, hooks: Arc<dyn Hooks>) -> Arc<Ctx> {
+        Arc::new(Ctx {
+            engine,
+            cfg,
+            hooks,
+            seen: Default::default(),
+        })
+    }
+    pub fn seen_browsers(&self) -> Vec<String> {
+        self.seen.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+fn bad(id: &Value, m: &str) -> Value {
+    err(id, "E_BAD_REQUEST", m)
+}
+
+/// Rejects anything that isn't a plain http(s) request with sane field sizes.
+pub fn validate(c: &mut RequestContext) -> Result<(), String> {
+    let long = |s: &str, n: usize| s.len() > n || s.chars().any(|ch| ch.is_control());
+    if c.url.len() > 8192 || http::check_url(&c.url).is_err() {
+        return Err("The link must be a web address (http or https).".into());
+    }
+    for u in [&c.final_url, &c.referrer].into_iter().flatten() {
+        if u.len() > 8192 {
+            return Err("A link is too long.".into());
+        }
+    }
+    if c.referrer
+        .as_deref()
+        .is_some_and(|r| http::check_url(r).is_err())
+    {
+        c.referrer = None; // a referrer that isn't http(s) is just dropped
+    }
+    if long(&c.user_agent, 1024)
+        || c.file_name.as_deref().is_some_and(|n| long(n, 512))
+        || c.cookies.as_deref().is_some_and(|k| long(k, 64 * 1024))
+    {
+        return Err("A field is too long or has invalid characters.".into());
+    }
+    c.browser = browser_id(&c.browser).into();
+    Ok(())
+}
+
+/// Cookie, Referer and User-Agent as request headers.
+pub fn headers_of(
+    browser_cookies: Option<&str>,
+    referrer: Option<&str>,
+    ua: &str,
+) -> Vec<(String, String)> {
+    let mut h = vec![];
+    if let Some(c) = browser_cookies.filter(|c| !c.trim().is_empty()) {
+        h.push(("Cookie".into(), c.trim().into()));
+    }
+    if let Some(r) = referrer.filter(|r| !r.is_empty()) {
+        h.push(("Referer".into(), r.into()));
+    }
+    if !ua.trim().is_empty() {
+        h.push(("User-Agent".into(), ua.trim().into()));
+    }
+    h
+}
+
+pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
+    let id = msg.get("id").cloned().unwrap_or(Value::Null);
+    let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
+    let payload = msg.get("payload").cloned().unwrap_or(Value::Null);
+    let origin = msg
+        .get("origin")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    match kind {
+        "hello" => {
+            let h: Hello = serde_json::from_value(payload).unwrap_or_default();
+            let browser = browser_id(&h.browser);
+            ctx.seen
+                .lock()
+                .unwrap()
+                .insert(browser.into(), crate::now_secs());
+            if h.protocol != PROTOCOL {
+                return err(
+                    &id,
+                    "E_PROTOCOL",
+                    "Please update Download Buddy to use this extension.",
+                );
+            }
+            let c = ctx.cfg.lock().unwrap().clone();
+            tracing::info!(
+                "extension hello from {browser} {} ({origin})",
+                h.ext_version
+            );
+            ok(
+                &id,
+                json!({ "appVersion": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL, "defaults": ext_defaults(&c) }),
+            )
+        }
+        "capture" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed capture request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            match capture::evaluate_capture(&ctx.engine, &ctx.cfg, &rc).await {
+                CaptureDecision::Accepted {
+                    id: dl,
+                    file_name,
+                    refreshed,
+                } => {
+                    ctx.hooks.captured(dl, &file_name, &rc.browser, refreshed);
+                    ok(
+                        &id,
+                        json!({ "accepted": true, "downloadId": dl.to_string(), "refreshed": refreshed }),
+                    )
+                }
+                CaptureDecision::Asked => {
+                    ctx.hooks.open_add(rc);
+                    ok(&id, json!({ "accepted": true }))
+                }
+                CaptureDecision::Rejected { code, reason } => ok(
+                    &id,
+                    json!({ "accepted": false, "reason": reason, "code": code }),
+                ),
+            }
+        }
+        "add" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed add request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            ctx.hooks.open_add(rc);
+            ok(&id, json!({}))
+        }
+        "add_batch" => {
+            let Ok(mut b) = serde_json::from_value::<AddBatch>(payload) else {
+                return bad(&id, "Malformed link list.");
+            };
+            if b.links.len() > MAX_LINKS {
+                return bad(&id, "Too many links (the limit is 5,000).");
+            }
+            b.links
+                .retain(|l| l.url.len() <= 8192 && http::check_url(&l.url).is_ok());
+            b.browser = browser_id(&b.browser).into();
+            if b.links.is_empty() {
+                return bad(&id, "No downloadable links were found on this page.");
+            }
+            ctx.hooks.select_links(b);
+            ok(&id, json!({}))
+        }
+        "get_status" => ok(&id, status(ctx).await),
+        "open_app" => {
+            let view = payload
+                .get("view")
+                .and_then(Value::as_str)
+                .map(String::from);
+            ctx.hooks.open_app(view);
+            ok(&id, json!({}))
+        }
+        // handled by the connection itself
+        "subscribe_status" | "unsubscribe_status" => ok(&id, json!({})),
+        _ => err(&id, "E_UNKNOWN_TYPE", "Unknown message type."),
+    }
+}
+
+pub async fn status(ctx: &Ctx) -> Value {
+    let list = ctx.engine.list().await;
+    let active: Vec<_> = list
+        .iter()
+        .filter(|v| matches!(v.state, State::Downloading | State::Probing | State::Verifying))
+        .take(20)
+        .map(|v| {
+            let progress = v.size.filter(|s| *s > 0).map(|s| v.downloaded as f64 / s as f64).unwrap_or(0.0);
+            json!({ "id": v.id.to_string(), "fileName": v.file_name, "progress": progress.min(1.0), "speed": v.speed, "state": v.state.as_str() })
+        })
+        .collect();
+    let total: u64 = list
+        .iter()
+        .filter(|v| v.state == State::Downloading)
+        .map(|v| v.speed)
+        .sum();
+    json!({ "active": active, "totalSpeed": total })
+}
+
+/// Start the download for a context (used by capture and by the Select-links dialog).
+pub fn add_request(c: &RequestContext) -> AddRequest {
+    AddRequest {
+        url: c.url.clone(),
+        file_name: c.file_name.clone().filter(|n| !n.trim().is_empty()),
+        headers: headers_of(c.cookies.as_deref(), c.referrer.as_deref(), &c.user_agent),
+        source: Some(c.browser.clone()),
+        start: true,
+        ..Default::default()
+    }
+}

@@ -91,6 +91,47 @@ export interface Settings {
   readTimeoutS: number;
   speedLimit: number | null;
   categoryFolders: boolean;
+  askBeforeCaptured: boolean;
+  captureExtensions: string[];
+  captureMinSize: number;
+  captureExcludedSites: string[];
+  capturePrivate: boolean;
+}
+
+/** A download the browser extension asked us to add. */
+export interface RequestContext {
+  url: string;
+  finalUrl?: string | null;
+  referrer?: string | null;
+  fileName?: string | null;
+  mime?: string | null;
+  size?: number | null;
+  cookies?: string | null;
+  userAgent: string;
+  incognito: boolean;
+  browser: string;
+}
+
+export interface PageLink {
+  url: string;
+  text: string;
+}
+
+export interface AddBatch {
+  links: PageLink[];
+  referrer?: string | null;
+  cookies?: string | null;
+  userAgent: string;
+  browser: string;
+}
+
+export interface BrowserRow {
+  id: string;
+  name: string;
+  installed: boolean;
+  registered: boolean;
+  sandboxed: boolean;
+  extensionSeen: boolean;
 }
 
 export interface AddRequest {
@@ -101,4 +142,6 @@ export interface AddRequest {
   start: boolean;
   startNow?: boolean;
   checksum?: string;
+  headers?: [string, string][];
+  source?: string;
 }

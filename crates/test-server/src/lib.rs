@@ -30,6 +30,10 @@ pub async fn serve(addr: SocketAddr) -> SocketAddr {
         .route("/redirect/{n}/{*rest}", get(redirect))
         .route("/secret/{size}", get(secret))
         .route(
+            "/post-only/{size}",
+            get(|| async { StatusCode::METHOD_NOT_ALLOWED }).post(post_file),
+        )
+        .route(
             "/page",
             get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<html>hi</html>") }),
         )
@@ -86,6 +90,13 @@ async fn secret(State(st): State<Arc<St>>, p: Path<u64>, q: Q, h: HeaderMap, uri
         return StatusCode::FORBIDDEN.into_response();
     }
     file(State(st), p, q, h, uri).await
+}
+
+/// A download that only works with POST (a form submit): GET is refused.
+async fn post_file(Path(size): Path<u64>) -> Response {
+    let mut buf = vec![0u8; size as usize];
+    fill(1, 0, 0, &mut buf);
+    ([(header::CONTENT_TYPE, "application/octet-stream")], buf).into_response()
 }
 
 async fn redirect(Path((n, rest)): Path<(u32, String)>, uri: Uri) -> Response {

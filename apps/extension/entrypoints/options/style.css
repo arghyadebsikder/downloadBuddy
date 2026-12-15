@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 560px; margin: 24px auto; padding: 0 16px; }
+h1 { font-size: 20px; }
+h2 { font-size: 15px; margin: 24px 0 8px; }
+section label { display: block; margin: 6px 0; }
+.muted { color: #8a8f98; }
+input[type=number] { width: 70px; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; }
+code { background: #8882; padding: 1px 4px; border-radius: 4px; }
+button { padding: 6px 12px; border-radius: 8px; border: 1px solid #8884; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.chip { padding: 2px 12px; border-radius: 999px; }
+.chip.on { background: #2563eb; border-color: #2563eb; color: #fff; }
+button.link { border: 0; color: #2563eb; padding: 0; }

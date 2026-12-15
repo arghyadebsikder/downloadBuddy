@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AddRequest, DownloadDetails, DownloadView, ProbeInfo, ProgressItem, RefreshOutcome, Settings } from "./types";
+import type { AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Settings } from "./types";
 
 export const api = {
-  probeUrl: (url: string, dir?: string) => invoke<ProbeInfo>("probe_url", { url, dir }),
+  probeUrl: (url: string, dir?: string, headers?: [string, string][]) => invoke<ProbeInfo>("probe_url", { url, dir, headers }),
+  checkBrowsers: () => invoke<BrowserRow[]>("check_browsers"),
+  repairIntegration: () => invoke<BrowserRow[]>("repair_integration"),
   addDownload: (req: AddRequest) => invoke<string>("add_download", { req }),
   pause: (ids: string[]) => invoke<void>("pause", { ids }),
   resume: (ids: string[]) => invoke<void>("resume", { ids }),
@@ -31,6 +33,9 @@ export interface Handlers {
   notice(id: string, message: string): void;
   removed(id: string): void;
   trayHint(): void;
+  openAdd(r: RequestContext): void;
+  selectLinks(b: AddBatch): void;
+  captured(e: { id: string; fileName: string; browser: string; refreshed: boolean }): void;
 }
 
 export async function listenAll(h: Handlers) {
@@ -43,6 +48,9 @@ export async function listenAll(h: Handlers) {
     listen<{ id: string; message: string }>("buddy://notice", (e) => h.notice(e.payload.id, e.payload.message)),
     listen<{ id: string }>("buddy://removed", (e) => h.removed(e.payload.id)),
     listen("buddy://tray-hint", () => h.trayHint()),
+    listen<RequestContext>("buddy://open-add", (e) => h.openAdd(e.payload)),
+    listen<AddBatch>("buddy://select-links", (e) => h.selectLinks(e.payload)),
+    listen<{ id: string; fileName: string; browser: string; refreshed: boolean }>("buddy://captured", (e) => h.captured(e.payload)),
   ]);
 }
 

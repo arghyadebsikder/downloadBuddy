@@ -1,0 +1,12 @@
+[package]
+name = "buddy-host"
+version = "0.3.0"
+edition = "2021"
+description = "Native messaging relay between the browser and Download Buddy"
+
+[dependencies]
+serde_json = { workspace = true }
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"

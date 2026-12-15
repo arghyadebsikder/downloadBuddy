@@ -1,6 +1,7 @@
 import { CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api";
+import { browserName, type AddInit } from "../browsers";
 import { isLink } from "../format";
 import { formatSize } from "../format";
 import { msg } from "../messages";
@@ -10,10 +11,10 @@ import { Button, Dialog } from "./ui";
 
 type Check = { s: "idle" } | { s: "checking" } | { s: "ok"; info: ProbeInfo } | { s: "bad"; message: string };
 
-export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose(): void }) {
+export function AddDialog({ initialUrl, init, onClose }: { initialUrl: string; init?: AddInit; onClose(): void }) {
   const settings = useDownloads((s) => s.settings);
   const [url, setUrl] = useState(initialUrl);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(init?.fileName ?? "");
   const [dir, setDir] = useState(localStorage.getItem("lastDir") || settings?.downloadDir || "");
   const [sum, setSum] = useState("");
   const [dupAsked, setDupAsked] = useState(false);
@@ -22,7 +23,7 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const seq = useRef(0);
-  const edited = useRef(false);
+  const edited = useRef(!!init?.fileName);
 
   useEffect(() => {
     const n = ++seq.current;
@@ -30,7 +31,7 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
     setCheck({ s: "checking" });
     const t = setTimeout(async () => {
       try {
-        const info = await api.probeUrl(url.trim(), dir || undefined);
+        const info = await api.probeUrl(url.trim(), dir || undefined, init?.headers);
         if (n !== seq.current) return;
         setCheck({ s: "ok", info });
         if (!edited.current) setName(info.suggestedName);
@@ -47,7 +48,7 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
     setBusy(true);
     setErr("");
     try {
-      await api.addDownload({ url: url.trim(), dir: dir || undefined, fileName: name || undefined, connections: settings?.maxConnections, start, startNow, checksum: sum.trim() || undefined });
+      await api.addDownload({ url: url.trim(), dir: dir || undefined, fileName: name || undefined, connections: settings?.maxConnections, start, startNow, checksum: sum.trim() || undefined, headers: init?.headers, source: init?.source });
       localStorage.setItem("lastDir", dir);
       onClose();
     } catch (e) {
@@ -72,6 +73,7 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
         </>
       }
     >
+      {init?.source && <div className="info wait">Sent from {browserName(init.source)}, using your browser's sign-in for this site.</div>}
       <div className="field">
         <label htmlFor="add-url">Link</label>
         <input id="add-url" type="text" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && valid && !busy && add(true, true)} />

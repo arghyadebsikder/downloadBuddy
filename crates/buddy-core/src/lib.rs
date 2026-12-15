@@ -1,15 +1,18 @@
 //! buddy-core: the download engine. All download logic lives here; the desktop app,
 //! the CLI and (later) Android are thin shells around it.
 pub mod awake;
+pub mod capture;
 pub mod category;
 pub mod config;
 pub mod diskspace;
 pub mod error;
 pub mod http;
+pub mod ipc;
 pub mod limiter;
 pub mod manager;
 pub mod persist;
 pub mod progress;
+pub mod registrar;
 pub mod retry;
 pub mod store;
 pub mod types;
@@ -135,6 +138,27 @@ impl EngineHandle {
         let (r, rx) = oneshot::channel();
         self.send(Command::Details(id, r)).ok()?;
         rx.await.ok().flatten()
+    }
+
+    /// Same, with a shorter budget (the browser is waiting for the answer).
+    pub async fn probe_within(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        dir: &std::path::Path,
+        secs: u64,
+    ) -> error::Result<ProbeInfo> {
+        let h: HeaderMap = http::header_map(headers);
+        let mut p = tokio::time::timeout(
+            std::time::Duration::from_secs(secs),
+            http::probe(&self.client, url, &h),
+        )
+        .await
+        .map_err(|_| BuddyError::Timeout)??;
+        let unique = http::naming::unique_path(dir, &p.suggested_name);
+        p.base_name = p.suggested_name.clone();
+        p.suggested_name = unique.file_name().unwrap().to_string_lossy().into_owned();
+        Ok(p)
     }
 
     /// Asks the server about a link (15 s budget). The suggested name is unique inside `dir`.
