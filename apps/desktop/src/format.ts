@@ -34,3 +34,9 @@ export const percent = (done: number, size: number | null) =>
   size && size > 0 ? Math.min(99, Math.floor((done * 100) / size)) : null;
 
 export const isLink = (s: string) => /^https?:\/\/\S+$/i.test(s.trim());
+
+/** "Retrying in 12 s" style countdown from an absolute unix time. */
+export const secondsUntil = (ts: number | null, now = Date.now() / 1000) => (ts == null ? null : Math.max(0, Math.ceil(ts - now)));
+
+/** Limits are saved in bytes/s; shown as "512 KB/s" or "5 MB/s". */
+export const formatLimit = (n: number | null) => (n == null ? "Off" : formatSpeed(n));

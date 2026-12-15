@@ -1,8 +1,14 @@
 [package]
 name = "buddy-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [dependencies]
 buddy-core = { path = "../buddy-core" }
 tokio = { workspace = true }
+
+[dev-dependencies]
+test-server = { path = "../test-server" }
+tempfile = "3"
+sha2 = "0.10"
+fastrand = "2"

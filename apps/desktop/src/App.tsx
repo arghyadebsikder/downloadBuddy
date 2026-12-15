@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, listenAll } from "./api";
 import { AddDialog } from "./components/AddDialog";
+import { DetailsPanel } from "./components/DetailsPanel";
 import { DownloadList } from "./components/DownloadList";
+import { RefreshDialog } from "./components/RefreshDialog";
+import { Sidebar } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { Toolbar } from "./components/Toolbar";
@@ -17,6 +20,8 @@ export default function App() {
   const [adding, setAdding] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
   const ready = st.settings != null;
 
   useEffect(() => {
@@ -24,7 +29,12 @@ export default function App() {
     s.init();
     if (listening) return;
     listening = true;
-    listenAll({ added: s.onAdded, state: s.onState, progress: s.onProgress, removed: s.onRemoved, trayHint: () => s.toast("info", msg.trayHint) });
+    listenAll({
+      added: s.onAdded, state: s.onState, progress: s.onProgress, verify: s.onVerify, removed: s.onRemoved,
+      network: (online) => useDownloads.setState({ online }),
+      notice: (_id, message) => s.toast("info", message),
+      trayHint: () => s.toast("info", msg.trayHint),
+    });
   }, []);
 
   // Keyboard shortcuts, paste and drag-and-drop of links.
@@ -42,9 +52,10 @@ export default function App() {
       else if (e.key === " " && s.selection.size) {
         e.preventDefault();
         const sel = [...s.selection].map((id) => s.items[id]);
-        if (sel.every((i) => i.state === "paused" || i.state === "failed")) s.resume(sel.map((i) => i.id));
+        if (sel.every((i) => ["paused", "failed", "waiting"].includes(i.state))) s.resume(sel.map((i) => i.id));
         else s.pause(sel.map((i) => i.id));
       } else if (e.key === "Delete" && s.selection.size) setRemoving([...s.selection]);
+      else if (e.key === "Enter" && e.altKey && s.selection.size === 1) setDetails([...s.selection][0]);
       else if (e.key === "Enter" && s.selection.size === 1) { const i = s.items[[...s.selection][0]]; if (i.state === "completed") api.openFile(i.id); }
       else if (e.key === "Escape") s.clearSelection();
     };
@@ -70,9 +81,16 @@ export default function App() {
   const anyDone = doomed.some((d) => d.state === "completed");
   return (
     <div className="app">
-      <Toolbar onAdd={setAdding} onSettings={() => setSettings(true)} onAskRemove={setRemoving} />
-      <DownloadList onAskRemove={setRemoving} />
+      <Toolbar onAdd={setAdding} onSettings={() => setSettings(true)} onAskRemove={setRemoving} onDetails={setDetails} />
+      <div className="body">
+        <Sidebar />
+        <main className="main">
+          <DownloadList onAskRemove={setRemoving} onRefresh={setRefreshing} onDetails={setDetails} />
+          {details && st.items[details] && <DetailsPanel id={details} onClose={() => setDetails(null)} />}
+        </main>
+      </div>
       <StatusBar />
+      {refreshing && <RefreshDialog id={refreshing} onClose={() => setRefreshing(null)} />}
       {adding != null && <AddDialog initialUrl={adding} onClose={() => setAdding(null)} />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
       {removing && doomed.length > 0 && (

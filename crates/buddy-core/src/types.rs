@@ -11,9 +11,61 @@ pub enum State {
     Queued,
     Probing,
     Downloading,
+    Verifying,
+    Waiting,
+    LinkExpired,
     Paused,
     Completed,
     Failed,
+}
+
+impl State {
+    pub fn as_str(self) -> String {
+        serde_json::to_value(self)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+    pub fn parse(s: &str) -> State {
+        serde_json::from_value(serde_json::Value::String(s.into())).unwrap_or(State::Paused)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitReason {
+    Retry,
+    Network,
+    DiskSpace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Category {
+    Video,
+    Music,
+    Documents,
+    Compressed,
+    Programs,
+    Images,
+    #[default]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HashAlgo {
+    Md5,
+    Sha1,
+    Sha256,
+    Sha512,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checksum {
+    pub algo: HashAlgo,
+    pub hex: String,
 }
 
 /// A byte range of the file fetched by one connection. `end` is inclusive.
@@ -27,7 +79,9 @@ pub struct Segment {
 
 impl Segment {
     pub fn remaining(&self) -> u64 {
-        (self.end - self.start).saturating_add(1).saturating_sub(self.done)
+        (self.end - self.start)
+            .saturating_add(1)
+            .saturating_sub(self.done)
     }
 }
 
@@ -39,17 +93,35 @@ pub struct DownloadRecord {
     pub final_url: Option<String>,
     pub file_name: String,
     pub dir: PathBuf,
+    #[serde(default)]
+    pub category: Category,
     pub size: Option<u64>,
     pub ranges: bool,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    #[serde(default)]
+    pub mime: Option<String>,
     pub connections: u8,
+    #[serde(default)]
+    pub speed_limit: Option<u64>,
     pub segments: Vec<Segment>,
     pub state: State,
     pub error: Option<ErrorInfo>,
+    #[serde(default)]
+    pub wait_reason: Option<WaitReason>,
+    #[serde(default)]
+    pub attempts: u32,
+    #[serde(default)]
+    pub next_retry_at: Option<i64>,
+    #[serde(default)]
+    pub checksum: Option<Checksum>,
+    #[serde(default)]
+    pub checksum_actual: Option<String>,
+    #[serde(default)]
+    pub queue_pos: f64,
     pub created_at: i64,
     pub completed_at: Option<i64>,
-    /// Extra request headers (Cookie, Referer... arrive with the browser extension in v0.3).
+    /// Extra request headers (Cookie, Referer...). Cleared when the download ends.
     #[serde(default)]
     pub headers: Vec<(String, String)>,
     #[serde(default)]
@@ -64,14 +136,21 @@ pub struct DownloadView {
     pub url: String,
     pub file_name: String,
     pub dir: PathBuf,
+    pub category: Category,
     pub size: Option<u64>,
     pub downloaded: u64,
     pub speed: u64,
     pub eta_secs: Option<u64>,
     pub state: State,
     pub error: Option<ErrorInfo>,
+    pub wait_reason: Option<WaitReason>,
+    pub attempt: u32,
+    pub retry_at: Option<i64>,
+    pub verify_progress: Option<f32>,
     pub connections_active: u8,
     pub resumable: bool,
+    pub speed_limit: Option<u64>,
+    pub queue_pos: f64,
     pub created_at: i64,
     pub completed_at: Option<i64>,
     pub source: Option<String>,
@@ -90,6 +169,7 @@ pub struct ProbeInfo {
     pub suggested_name: String,
     /// The name before a " 1" suffix was added to avoid a clash.
     pub base_name: String,
+    pub digest: Option<Checksum>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -100,8 +180,12 @@ pub struct AddRequest {
     pub file_name: Option<String>,
     pub connections: Option<u8>,
     pub start: bool,
+    /// Start right away even if the queue is full.
+    pub start_now: bool,
     pub headers: Vec<(String, String)>,
     pub source: Option<String>,
+    /// Hex checksum the finished file must match (algorithm is detected from its length).
+    pub checksum: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,16 +198,61 @@ pub struct ProgressItem {
     pub connections_active: u8,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogLine {
+    pub ts: i64,
+    pub level: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadDetails {
+    pub view: DownloadView,
+    pub final_url: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub mime: Option<String>,
+    pub checksum_expected: Option<String>,
+    pub checksum_actual: Option<String>,
+    pub segments: Vec<Segment>,
+    pub log: Vec<LogLine>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "result", rename_all = "camelCase")]
+pub enum RefreshOutcome {
+    Accepted,
+    Mismatch { reason: String },
+}
+
 /// Events flowing out of the engine.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum Event {
     Added(DownloadView),
-    State { id: DownloadId, state: State, error: Option<ErrorInfo>, file_name: Option<String>, size: Option<u64> },
+    /// A full, fresh view whenever the state (or anything slow-changing) changes.
+    State(DownloadView),
     Progress(Vec<ProgressItem>),
-    Removed { id: DownloadId },
+    Verify {
+        id: DownloadId,
+        progress: f32,
+    },
+    Network {
+        online: bool,
+    },
+    Notice {
+        id: DownloadId,
+        message: String,
+    },
+    Removed {
+        id: DownloadId,
+    },
 }
 
 pub fn now_secs() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }

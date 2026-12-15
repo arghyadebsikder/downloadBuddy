@@ -13,15 +13,26 @@ pub struct PartFile {
 impl PartFile {
     /// Creates the part file; with a known size the space is reserved up front.
     pub fn create(path: &Path, size: Option<u64>) -> Result<Self> {
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(path)?;
         if let Some(s) = size {
             file.set_len(s)?;
         }
-        Ok(Self { file, path: path.into() })
+        Ok(Self {
+            file,
+            path: path.into(),
+        })
     }
 
     pub fn open_existing(path: &Path) -> Result<Self> {
-        Ok(Self { file: OpenOptions::new().read(true).write(true).open(path)?, path: path.into() })
+        Ok(Self {
+            file: OpenOptions::new().read(true).write(true).open(path)?,
+            path: path.into(),
+        })
     }
 
     pub fn len(&self) -> u64 {
@@ -69,7 +80,9 @@ mod tests {
     #[test]
     fn concurrent_writes_at_offsets() {
         let d = tempfile::tempdir().unwrap();
-        let f = std::sync::Arc::new(PartFile::create(&d.path().join("x.buddypart"), Some(8000)).unwrap());
+        let f = std::sync::Arc::new(
+            PartFile::create(&d.path().join("x.buddypart"), Some(8000)).unwrap(),
+        );
         let hs: Vec<_> = (0..8u8)
             .map(|i| {
                 let f = f.clone();

@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { AlertCircle, ArrowDown, CheckCircle2, Clock, Loader2, Pause } from "lucide-react";
+import { AlertCircle, ArrowDown, CheckCircle2, Clock, Hourglass, Link2Off, Loader2, Pause, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useDownloads } from "../store";
 import type { State } from "../types";
@@ -28,16 +28,22 @@ const COLOR: Record<State, string> = {
   queued: "var(--st-idle)",
   probing: "var(--st-idle)",
   downloading: "var(--st-active)",
+  verifying: "var(--st-process)",
+  waiting: "var(--st-wait)",
+  linkExpired: "var(--st-wait)",
   paused: "var(--st-wait)",
   completed: "var(--st-done)",
   failed: "var(--st-error)",
 };
 const BAR: Record<State, string> = { ...COLOR, paused: "var(--bar-wait)" };
-const LABEL: Record<State, string> = { queued: "Queued", probing: "Connecting…", downloading: "Downloading", paused: "Paused", completed: "Done", failed: "Failed" };
+const LABEL: Record<State, string> = { queued: "Queued", probing: "Connecting…", downloading: "Downloading", verifying: "Verifying", waiting: "Waiting", linkExpired: "Link expired", paused: "Paused", completed: "Done", failed: "Failed" };
 const ICON: Record<State, ReactNode> = {
   queued: <Clock size={14} />,
   probing: <Loader2 size={14} className="spin" />,
   downloading: <ArrowDown size={14} />,
+  verifying: <ShieldCheck size={14} />,
+  waiting: <Hourglass size={14} />,
+  linkExpired: <Link2Off size={14} />,
   paused: <Pause size={14} />,
   completed: <CheckCircle2 size={14} />,
   failed: <AlertCircle size={14} />,
@@ -65,7 +71,7 @@ export function Dialog({ title, children, actions, onClose }: { title: string; c
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("input, select, button")?.focus();
+    ref.current?.querySelector<HTMLElement>("input, select, button, textarea")?.focus();
     return () => prev?.focus?.();
   }, []);
   useEffect(() => {
@@ -75,7 +81,7 @@ export function Dialog({ title, children, actions, onClose }: { title: string; c
   }, [onClose]);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Tab") return;
-    const f = ref.current!.querySelectorAll<HTMLElement>("input, select, button:not(:disabled)");
+    const f = ref.current!.querySelectorAll<HTMLElement>("input, select, textarea, button:not(:disabled)");
     const [first, last] = [f[0], f[f.length - 1]];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }

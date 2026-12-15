@@ -13,6 +13,13 @@ pub enum BuddyError {
     Tls,
     #[error("HTTP {0}")]
     Http(u16),
+    /// 429 (or 503 with Retry-After): the server asked us to slow down.
+    #[error("throttled ({code})")]
+    Throttled { code: u16, retry_after: Option<u64> },
+    #[error("checksum mismatch")]
+    Checksum,
+    #[error("size mismatch")]
+    SizeMismatch,
     #[error("file changed")]
     FileChanged,
     #[error("range not supported")]
@@ -46,6 +53,10 @@ impl BuddyError {
             Self::Tls => "E_TLS".into(),
             Self::Http(c) if *c >= 500 => "E_HTTP_5XX".into(),
             Self::Http(c) => format!("E_HTTP_{c}"),
+            Self::Throttled { code, .. } if *code >= 500 => "E_HTTP_5XX".into(),
+            Self::Throttled { .. } => "E_HTTP_429".into(),
+            Self::Checksum => "E_CHECKSUM".into(),
+            Self::SizeMismatch => "E_SIZE_MISMATCH".into(),
             Self::FileChanged => "E_FILE_CHANGED".into(),
             Self::RangeUnsupported => "E_RANGE_UNSUPPORTED".into(),
             Self::DiskFull => "E_DISK_FULL".into(),
@@ -64,9 +75,20 @@ impl BuddyError {
             Self::Dns => "Couldn't find the server. Check your connection.".into(),
             Self::Tls => "The site's security certificate isn't valid.".into(),
             Self::Http(404) => "File not found on the server.".into(),
-            Self::Http(c) if matches!(*c, 401 | 403 | 410) => "The download link has expired. Start the download again from the site.".into(),
+            Self::Http(c) if matches!(*c, 401 | 403 | 410) => {
+                "The download link has expired. Refresh it to continue.".into()
+            }
             Self::Http(c) => format!("The server returned an error ({c}). Try again later."),
-            Self::FileChanged => "The file changed on the server. Start the download again.".into(),
+            Self::Throttled { .. } => {
+                "The server asked us to slow down. Continuing in a moment.".into()
+            }
+            Self::Checksum => {
+                "The file is damaged (checksum doesn't match). Try downloading again.".into()
+            }
+            Self::SizeMismatch => "The file is incomplete. Downloading the missing part...".into(),
+            Self::FileChanged => {
+                "The file changed on the server, so the download restarted.".into()
+            }
             Self::RangeUnsupported => "This server doesn't support resuming.".into(),
             Self::DiskFull => "Not enough space on the drive. Free up space, then resume.".into(),
             Self::Permission(_) => "Can't save to this folder. Choose another folder.".into(),
@@ -77,11 +99,17 @@ impl BuddyError {
     }
 
     pub fn is_retryable(&self) -> bool {
-        matches!(self, Self::Timeout | Self::Reset | Self::Dns) || matches!(self, Self::Http(c) if *c >= 500 || *c == 429)
+        matches!(
+            self,
+            Self::Timeout | Self::Reset | Self::Dns | Self::Throttled { .. } | Self::SizeMismatch
+        ) || matches!(self, Self::Http(c) if *c >= 500)
     }
 
     pub fn info(&self) -> ErrorInfo {
-        ErrorInfo { code: self.code(), message: self.message() }
+        ErrorInfo {
+            code: self.code(),
+            message: self.message(),
+        }
     }
 }
 

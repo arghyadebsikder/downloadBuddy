@@ -1,4 +1,6 @@
-export type State = "queued" | "probing" | "downloading" | "paused" | "completed" | "failed";
+export type State = "queued" | "probing" | "downloading" | "verifying" | "waiting" | "linkExpired" | "paused" | "completed" | "failed";
+export type WaitReason = "retry" | "network" | "diskSpace";
+export type Category = "video" | "music" | "documents" | "compressed" | "programs" | "images" | "other";
 
 export interface ErrorInfo {
   code: string;
@@ -10,16 +12,24 @@ export interface DownloadView {
   url: string;
   fileName: string;
   dir: string;
+  category: Category;
   size: number | null;
   downloaded: number;
   speed: number;
   etaSecs: number | null;
   state: State;
   error: ErrorInfo | null;
+  waitReason: WaitReason | null;
+  attempt: number;
+  retryAt: number | null;
+  verifyProgress: number | null;
   connectionsActive: number;
   resumable: boolean;
+  speedLimit: number | null;
+  queuePos: number;
   createdAt: number;
   completedAt: number | null;
+  source: string | null;
 }
 
 export interface ProgressItem {
@@ -30,13 +40,32 @@ export interface ProgressItem {
   connectionsActive: number;
 }
 
-export interface StateEvent {
-  id: string;
-  state: State;
-  error: ErrorInfo | null;
-  fileName: string | null;
-  size: number | null;
+export interface Segment {
+  start: number;
+  end: number;
+  done: number;
+  active: boolean;
 }
+
+export interface LogLine {
+  ts: number;
+  level: string;
+  message: string;
+}
+
+export interface DownloadDetails {
+  view: DownloadView;
+  finalUrl: string | null;
+  etag: string | null;
+  lastModified: string | null;
+  mime: string | null;
+  checksumExpected: string | null;
+  checksumActual: string | null;
+  segments: Segment[];
+  log: LogLine[];
+}
+
+export type RefreshOutcome = { result: "accepted" } | { result: "mismatch"; reason: string };
 
 export interface ProbeInfo {
   finalUrl: string;
@@ -54,6 +83,14 @@ export interface Settings {
   userAgent: string;
   theme: "system" | "light" | "dark";
   closeToTray: boolean;
+  autoResume: boolean;
+  keepAwake: boolean;
+  verifyFiles: boolean;
+  retryAttempts: number;
+  connectTimeoutS: number;
+  readTimeoutS: number;
+  speedLimit: number | null;
+  categoryFolders: boolean;
 }
 
 export interface AddRequest {
@@ -62,4 +99,6 @@ export interface AddRequest {
   fileName?: string;
   connections?: number;
   start: boolean;
+  startNow?: boolean;
+  checksum?: string;
 }

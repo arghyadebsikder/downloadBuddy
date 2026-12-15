@@ -1,12 +1,19 @@
 //! buddy-core: the download engine. All download logic lives here; the desktop app,
 //! the CLI and (later) Android are thin shells around it.
+pub mod awake;
+pub mod category;
 pub mod config;
+pub mod diskspace;
 pub mod error;
 pub mod http;
+pub mod limiter;
 pub mod manager;
 pub mod persist;
 pub mod progress;
+pub mod retry;
+pub mod store;
 pub mod types;
+pub mod verify;
 
 pub use config::Config;
 pub use error::{BuddyError, ErrorInfo};
@@ -15,6 +22,22 @@ pub use types::*;
 
 use reqwest::header::HeaderMap;
 use tokio::sync::{broadcast, mpsc, oneshot};
+
+/// "1.5 MB" style size text (decimal units, like the UI).
+pub fn fmt_size(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < U.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}
 
 pub struct Engine;
 
@@ -26,12 +49,30 @@ pub struct EngineHandle {
 }
 
 impl Engine {
-    /// Spawns the manager on the current tokio runtime.
+    /// Spawns the manager on the current tokio runtime. With a `data_dir` downloads are saved in
+    /// `buddy.db` there; without one everything lives in memory (tests, one-shot CLI use).
     pub fn start(cfg: Config) -> (EngineHandle, broadcast::Receiver<Event>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let (evt, evt_rx) = broadcast::channel(4096);
-        let handle = EngineHandle { tx, client: http::probe_client(&cfg.user_agent), ua: cfg.user_agent.clone() };
-        tokio::spawn(manager::Manager::run(cfg, evt, rx));
+        let store = match &cfg.data_dir {
+            Some(d) => {
+                let _ = std::fs::create_dir_all(d);
+                store::Store::open(Some(&d.join("buddy.db"))).unwrap_or_else(|e| {
+                    tracing::error!("can't open the database ({e}); downloads won't be saved");
+                    store::Store::open(None).expect("in-memory database")
+                })
+            }
+            None => store::Store::open(None).expect("in-memory database"),
+        };
+        if let Some(d) = &cfg.data_dir {
+            store::import_v01_json(&store, &d.join("downloads.json"));
+        }
+        let handle = EngineHandle {
+            tx,
+            client: http::probe_client(&cfg.user_agent),
+            ua: cfg.user_agent.clone(),
+        };
+        tokio::spawn(manager::Manager::run(cfg, store, evt, rx));
         (handle, evt_rx)
     }
 }
@@ -59,8 +100,23 @@ impl EngineHandle {
         self.send(Command::Resume(ids))
     }
 
+    /// Starts now, even when the queue is full.
+    pub fn start_now(&self, ids: Vec<DownloadId>) -> error::Result<()> {
+        self.send(Command::StartNow(ids))
+    }
+
     pub fn remove(&self, ids: Vec<DownloadId>, delete_file: bool) -> error::Result<()> {
         self.send(Command::Remove { ids, delete_file })
+    }
+
+    /// Moves `ids` in front of `before` (or to the end of the queue).
+    pub fn reorder(&self, ids: Vec<DownloadId>, before: Option<DownloadId>) -> error::Result<()> {
+        self.send(Command::Reorder { ids, before })
+    }
+
+    /// `id: None` is the global limit. `rate` is bytes per second; `None` = unlimited.
+    pub fn set_speed_limit(&self, id: Option<DownloadId>, rate: Option<u64>) -> error::Result<()> {
+        self.send(Command::SetSpeedLimit { id, rate })
     }
 
     pub fn set_config(&self, cfg: Config) -> error::Result<()> {
@@ -75,19 +131,63 @@ impl EngineHandle {
         rx.await.unwrap_or_default()
     }
 
+    pub async fn details(&self, id: DownloadId) -> Option<DownloadDetails> {
+        let (r, rx) = oneshot::channel();
+        self.send(Command::Details(id, r)).ok()?;
+        rx.await.ok().flatten()
+    }
+
     /// Asks the server about a link (15 s budget). The suggested name is unique inside `dir`.
-    pub async fn probe(&self, url: &str, headers: &[(String, String)], dir: &std::path::Path) -> error::Result<ProbeInfo> {
-        let h: HeaderMap = http::header_map(headers);
-        let mut p = tokio::time::timeout(std::time::Duration::from_secs(15), http::probe(&self.client, url, &h)).await.map_err(|_| BuddyError::Timeout)??;
-        p.suggested_name = http::naming::unique_path(dir, &p.suggested_name).file_name().unwrap().to_string_lossy().into_owned();
+    pub async fn probe(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        dir: &std::path::Path,
+    ) -> error::Result<ProbeInfo> {
+        let mut p = self.probe_raw(url, headers).await?;
+        let unique = http::naming::unique_path(dir, &p.suggested_name);
+        p.base_name = p.suggested_name.clone();
+        p.suggested_name = unique.file_name().unwrap().to_string_lossy().into_owned();
         Ok(p)
+    }
+
+    async fn probe_raw(&self, url: &str, headers: &[(String, String)]) -> error::Result<ProbeInfo> {
+        let h: HeaderMap = http::header_map(headers);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            http::probe(&self.client, url, &h),
+        )
+        .await
+        .map_err(|_| BuddyError::Timeout)?
+    }
+
+    /// Gives a stalled download a fresh link. The new link is checked against what we already have;
+    /// a different file is refused unless `force` (which restarts from zero).
+    pub async fn refresh_link(
+        &self,
+        id: DownloadId,
+        url: &str,
+        headers: Vec<(String, String)>,
+        force: bool,
+    ) -> error::Result<RefreshOutcome> {
+        let info = self.probe_raw(url, &headers).await?;
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::RefreshLink {
+            id,
+            url: url.into(),
+            headers,
+            info,
+            force,
+            reply,
+        })?;
+        rx.await.map_err(gone)?
     }
 
     /// Pauses everything, waits for the tasks to stop and saves.
     pub async fn shutdown(&self) {
         let (r, rx) = oneshot::channel();
         if self.send(Command::Shutdown(r)).is_ok() {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), rx).await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(8), rx).await;
         }
     }
 

@@ -9,8 +9,16 @@ pub struct Config {
     pub max_active: u8,      // 1..=10
     pub min_segment: u64,    // bytes, never split below this
     pub user_agent: String,
-    pub theme: String,       // system | light | dark
+    pub theme: String, // system | light | dark
     pub close_to_tray: bool,
+    pub auto_resume: bool,
+    pub keep_awake: bool,
+    pub verify_files: bool,
+    pub retry_attempts: u32, // 0 = forever
+    pub connect_timeout_s: u64,
+    pub read_timeout_s: u64,
+    pub speed_limit: Option<u64>, // bytes/s
+    pub category_folders: bool,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
@@ -26,6 +34,14 @@ impl Default for Config {
             user_agent: format!("DownloadBuddy/{}", env!("CARGO_PKG_VERSION")),
             theme: "system".into(),
             close_to_tray: true,
+            auto_resume: true,
+            keep_awake: true,
+            verify_files: true,
+            retry_attempts: 10,
+            connect_timeout_s: 30,
+            read_timeout_s: 60,
+            speed_limit: None,
+            category_folders: false,
             data_dir: None,
         }
     }
@@ -33,7 +49,11 @@ impl Default for Config {
 
 impl Config {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        // Editors on Windows like to add a byte-order mark; JSON parsers don't.
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -48,9 +68,17 @@ impl Config {
         if !(1..=10).contains(&self.max_active) {
             return Err("Simultaneous downloads must be between 1 and 10.".into());
         }
-        std::fs::create_dir_all(&self.download_dir).map_err(|_| "The download folder can't be created.".to_string())?;
+        if self.retry_attempts > 1000
+            || !(1..=600).contains(&self.connect_timeout_s)
+            || !(1..=600).contains(&self.read_timeout_s)
+        {
+            return Err("Timeouts must be between 1 and 600 seconds.".into());
+        }
+        std::fs::create_dir_all(&self.download_dir)
+            .map_err(|_| "The download folder can't be created.".to_string())?;
         let probe = self.download_dir.join(".buddy-write-test");
-        std::fs::write(&probe, b"").map_err(|_| "The download folder isn't writable.".to_string())?;
+        std::fs::write(&probe, b"")
+            .map_err(|_| "The download folder isn't writable.".to_string())?;
         let _ = std::fs::remove_file(probe);
         Ok(())
     }
@@ -61,9 +89,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loads_settings_with_a_bom() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.json");
+        std::fs::write(&p, "\u{feff}{\"maxActive\": 5}").unwrap();
+        assert_eq!(Config::load(&p).max_active, 5);
+    }
+
+    #[test]
     fn validates_ranges() {
         let dir = tempfile::tempdir().unwrap();
-        let mut c = Config { download_dir: dir.path().into(), ..Default::default() };
+        let mut c = Config {
+            download_dir: dir.path().into(),
+            ..Default::default()
+        };
         assert!(c.validate().is_ok());
         c.max_connections = 17;
         assert!(c.validate().is_err());

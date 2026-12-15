@@ -11,7 +11,12 @@ pub fn plan(size: u64, conns: u8, min_seg: u64) -> Vec<Segment> {
     (0..n)
         .map(|i| {
             let len = base + (i < extra) as u64;
-            let s = Segment { start, end: start + len - 1, done: 0, active: true };
+            let s = Segment {
+                start,
+                end: start + len - 1,
+                done: 0,
+                active: true,
+            };
             start += len;
             s
         })
@@ -23,13 +28,23 @@ pub fn plan(size: u64, conns: u8, min_seg: u64) -> Vec<Segment> {
 /// worker clear of the split point.
 pub fn steal(segs: &mut Vec<Segment>, min_split: u64) -> Option<usize> {
     const GAP: u64 = 64 * 1024;
-    let (i, rem) = segs.iter().enumerate().filter(|(_, s)| s.active).map(|(i, s)| (i, s.remaining())).max_by_key(|(_, r)| *r)?;
+    let (i, rem) = segs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.active)
+        .map(|(i, s)| (i, s.remaining()))
+        .max_by_key(|(_, r)| *r)?;
     if rem < 2 * min_split.max(GAP) {
         return None;
     }
     let s = &mut segs[i];
     let mid = s.start + s.done + rem / 2;
-    let new = Segment { start: mid, end: s.end, done: 0, active: true };
+    let new = Segment {
+        start: mid,
+        end: s.end,
+        done: 0,
+        active: true,
+    };
     s.end = mid - 1;
     segs.push(new);
     Some(segs.len() - 1)

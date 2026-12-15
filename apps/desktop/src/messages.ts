@@ -1,13 +1,23 @@
 // Every user-facing sentence lives here: what happened + what to do.
 export const msg = {
   empty: { title: "No downloads yet", hint: "Paste a link above or drag one here." },
+  emptyFilter: { title: "Nothing here", hint: "Downloads that match this view will show up here." },
   checking: "Checking link…",
   notResumable: "Not resumable · 1 connection",
   nameExists: (name: string) => `A file with this name exists. It will be saved as ${name}`,
   invalidLink: "Paste a web link that starts with http:// or https://",
+  duplicate: (state: string) => `This link is already in your list (${state}). Download it again?`,
   notResumableWarning: "This server doesn't support resuming. Pausing will restart the download from the beginning.",
   trayHint: "Download Buddy keeps running in the tray. Use the tray menu to quit.",
   settingsSaved: "Settings saved.",
   confirmRemove: (n: number) => `Remove ${n === 1 ? "this download" : `${n} downloads`}?`,
   removeHint: "Remove from list keeps the files on your disk. Delete file removes them too.",
+  offline: "Offline · downloads will continue when the connection is back",
+  waitNetwork: "Waiting for network",
+  waitDisk: "Not enough disk space · retrying",
+  linkExpired: "Link expired",
+  refreshIntro: "Open the download page again, copy the new link and paste it here. We check it points to the same file before continuing.",
+  refreshOk: "Link refreshed. The download is continuing.",
+  refreshChecking: "Checking the new link…",
+  checksumHint: "Optional. MD5, SHA-1, SHA-256 or SHA-512; checked when the download finishes.",
 };

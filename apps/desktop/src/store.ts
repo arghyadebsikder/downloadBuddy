@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api, errText } from "./api";
-import type { DownloadView, ProgressItem, Settings, StateEvent } from "./types";
+import type { DownloadView, ProgressItem, Settings } from "./types";
 
 export interface Toast {
   id: number;
@@ -9,18 +9,35 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+export type Filter = "all" | "downloading" | "queued" | "completed" | "attention" | `cat:${string}`;
+
+export const matches = (v: DownloadView, f: Filter) => {
+  switch (f) {
+    case "all": return true;
+    case "downloading": return v.state === "probing" || v.state === "downloading" || v.state === "verifying";
+    case "queued": return v.state === "queued" || v.state === "waiting";
+    case "completed": return v.state === "completed";
+    case "attention": return v.state === "failed" || v.state === "linkExpired";
+    default: return v.category === f.slice(4);
+  }
+};
+
 interface S {
   items: Record<string, DownloadView>;
-  order: string[]; // newest first
+  filter: Filter;
   selection: Set<string>;
   anchor: string | null;
   settings: Settings | null;
+  online: boolean;
   toasts: Toast[];
   init(): Promise<void>;
   onAdded(v: DownloadView): void;
-  onState(e: StateEvent): void;
+  onState(v: DownloadView): void;
   onProgress(p: ProgressItem[]): void;
+  onVerify(id: string, progress: number): void;
   onRemoved(id: string): void;
+  setFilter(f: Filter): void;
+  visible(): string[];
   select(id: string, mode: "one" | "toggle" | "range"): void;
   selectAll(): void;
   clearSelection(): void;
@@ -30,6 +47,7 @@ interface S {
   resume(ids: string[]): Promise<void>;
   remove(ids: string[], deleteFile: boolean): Promise<void>;
   saveSettings(s: Settings): Promise<void>;
+  setSpeedLimit(rate: number | null): Promise<void>;
 }
 
 let toastId = 1;
@@ -39,41 +57,38 @@ export const applyTheme = (t: Settings["theme"]) => {
   else document.documentElement.dataset.theme = t;
 };
 
+/** Newest first, except the queue view which is in start order. */
+export const sortFor = (items: DownloadView[], f: Filter) =>
+  [...items].sort(f === "queued" ? (a, b) => a.queuePos - b.queuePos : (a, b) => b.createdAt - a.createdAt || b.queuePos - a.queuePos);
+
 export const useDownloads = create<S>((set, get) => ({
   items: {},
-  order: [],
+  filter: "all",
   selection: new Set(),
   anchor: null,
   settings: null,
+  online: true,
   toasts: [],
 
   async init() {
     const [list, settings] = await Promise.all([api.list(), api.getSettings()]);
-    const sorted = [...list].sort((a, b) => b.createdAt - a.createdAt);
-    set({ items: Object.fromEntries(sorted.map((v) => [v.id, v])), order: sorted.map((v) => v.id), settings });
+    set({ items: Object.fromEntries(list.map((v) => [v.id, v])), settings });
     applyTheme(settings.theme);
   },
 
-  onAdded: (v) => set((s) => (s.items[v.id] ? s : { items: { ...s.items, [v.id]: v }, order: [v.id, ...s.order] })),
+  onAdded: (v) => set((s) => (s.items[v.id] ? s : { items: { ...s.items, [v.id]: v } })),
 
-  onState: (e) =>
+  onState: (v) =>
     set((s) => {
-      const it = s.items[e.id];
+      const it = s.items[v.id];
       if (!it) return s;
-      const done = e.state === "completed";
-      const next: DownloadView = {
-        ...it,
-        state: e.state,
-        error: e.error,
-        fileName: e.fileName || it.fileName,
-        size: e.size ?? it.size,
-        speed: e.state === "downloading" ? it.speed : 0,
-        etaSecs: e.state === "downloading" ? it.etaSecs : null,
-        connectionsActive: e.state === "downloading" ? it.connectionsActive : 0,
-        completedAt: done ? Date.now() / 1000 : it.completedAt,
-        downloaded: done ? (e.size ?? it.size ?? it.downloaded) : it.downloaded,
+      const live = v.state === "downloading";
+      return {
+        items: {
+          ...s.items,
+          [v.id]: { ...v, speed: live ? it.speed : 0, etaSecs: live ? it.etaSecs : null, downloaded: v.state === "completed" ? (v.size ?? v.downloaded) : Math.max(v.downloaded, live ? it.downloaded : 0) },
+        },
       };
-      return { items: { ...s.items, [e.id]: next } };
     }),
 
   onProgress: (batch) =>
@@ -83,16 +98,25 @@ export const useDownloads = create<S>((set, get) => ({
       return { items };
     }),
 
+  onVerify: (id, progress) => set((s) => (s.items[id] ? { items: { ...s.items, [id]: { ...s.items[id], verifyProgress: progress } } } : s)),
+
   onRemoved: (id) =>
     set((s) => {
       const { [id]: _gone, ...items } = s.items;
       const selection = new Set(s.selection);
       selection.delete(id);
-      return { items, order: s.order.filter((i) => i !== id), selection };
+      return { items, selection };
     }),
 
+  setFilter: (filter) => set({ filter, selection: new Set(), anchor: null }),
+  visible: () => {
+    const { items, filter } = get();
+    return sortFor(Object.values(items).filter((v) => matches(v, filter)), filter).map((v) => v.id);
+  },
+
   select(id, mode) {
-    const { order, selection, anchor } = get();
+    const { selection, anchor } = get();
+    const order = get().visible();
     if (mode === "toggle") {
       const n = new Set(selection);
       n.has(id) ? n.delete(id) : n.add(id);
@@ -102,7 +126,7 @@ export const useDownloads = create<S>((set, get) => ({
       set({ selection: new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1)) });
     } else set({ selection: new Set([id]), anchor: id });
   },
-  selectAll: () => set((s) => ({ selection: new Set(s.order) })),
+  selectAll: () => set({ selection: new Set(get().visible()) }),
   clearSelection: () => set({ selection: new Set() }),
 
   toast(kind, message, action) {
@@ -124,5 +148,12 @@ export const useDownloads = create<S>((set, get) => ({
     const saved = await api.setSettings(s);
     set({ settings: saved });
     applyTheme(saved.theme);
+  },
+  async setSpeedLimit(rate) {
+    try {
+      set({ settings: await api.setSpeedLimit(null, rate) });
+    } catch (e) {
+      get().toast("error", errText(e));
+    }
   },
 }));

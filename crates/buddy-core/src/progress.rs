@@ -9,7 +9,11 @@ pub struct SpeedMeter {
 
 impl SpeedMeter {
     pub fn new(bytes: u64) -> Self {
-        Self { last_bytes: bytes, last: Instant::now(), speed: 0.0 }
+        Self {
+            last_bytes: bytes,
+            last: Instant::now(),
+            speed: 0.0,
+        }
     }
 
     pub fn tick(&mut self, total: u64, now: Instant) -> u64 {
@@ -17,7 +21,11 @@ impl SpeedMeter {
         if dt > 0.0 {
             let inst = total.saturating_sub(self.last_bytes) as f64 / dt;
             let alpha = 1.0 - 0.7f64.powf(dt);
-            self.speed = if self.speed == 0.0 { inst } else { self.speed + alpha * (inst - self.speed) };
+            self.speed = if self.speed == 0.0 {
+                inst
+            } else {
+                self.speed + alpha * (inst - self.speed)
+            };
             self.last_bytes = total;
             self.last = now;
         }

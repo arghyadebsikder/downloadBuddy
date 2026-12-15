@@ -25,20 +25,36 @@ struct CmdErr {
 
 impl From<BuddyError> for CmdErr {
     fn from(e: BuddyError) -> Self {
-        Self { code: e.code(), message: e.message() }
+        Self {
+            code: e.code(),
+            message: e.message(),
+        }
     }
 }
 
 type R<T> = Result<T, CmdErr>;
 
 fn err(code: &str, message: impl Into<String>) -> CmdErr {
-    CmdErr { code: code.into(), message: message.into() }
+    CmdErr {
+        code: code.into(),
+        message: message.into(),
+    }
 }
 
 #[tauri::command]
-async fn probe_url(app: TState<'_, App>, url: String, headers: Option<Vec<(String, String)>>, dir: Option<String>) -> R<ProbeInfo> {
-    let dir = dir.map(PathBuf::from).unwrap_or_else(|| app.cfg.lock().unwrap().download_dir.clone());
-    Ok(app.engine.probe(&url, &headers.unwrap_or_default(), &dir).await?)
+async fn probe_url(
+    app: TState<'_, App>,
+    url: String,
+    headers: Option<Vec<(String, String)>>,
+    dir: Option<String>,
+) -> R<ProbeInfo> {
+    let dir = dir
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app.cfg.lock().unwrap().download_dir.clone());
+    Ok(app
+        .engine
+        .probe(&url, &headers.unwrap_or_default(), &dir)
+        .await?)
 }
 
 #[tauri::command]
@@ -57,6 +73,53 @@ fn resume(app: TState<'_, App>, ids: Vec<DownloadId>) -> R<()> {
 }
 
 #[tauri::command]
+fn start_now(app: TState<'_, App>, ids: Vec<DownloadId>) -> R<()> {
+    Ok(app.engine.start_now(ids)?)
+}
+
+#[tauri::command]
+fn reorder(app: TState<'_, App>, ids: Vec<DownloadId>, before: Option<DownloadId>) -> R<()> {
+    Ok(app.engine.reorder(ids, before)?)
+}
+
+/// `id` None = the global limit (saved in settings); otherwise this download only.
+#[tauri::command]
+fn set_speed_limit(app: TState<'_, App>, id: Option<DownloadId>, rate: Option<u64>) -> R<Config> {
+    app.engine.set_speed_limit(id, rate)?;
+    let mut cfg = app.cfg.lock().unwrap();
+    if id.is_none() {
+        cfg.speed_limit = rate;
+        let _ = cfg.save(&app.data_dir.join("settings.json"));
+    }
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+async fn get_details(app: TState<'_, App>, id: DownloadId) -> R<Option<DownloadDetails>> {
+    Ok(app.engine.details(id).await)
+}
+
+/// Checks a fresh link against the stalled download and, if it matches, continues with it.
+#[tauri::command]
+async fn refresh_link(
+    app: TState<'_, App>,
+    id: DownloadId,
+    url: String,
+    headers: Option<Vec<(String, String)>>,
+    force: Option<bool>,
+) -> R<RefreshOutcome> {
+    Ok(app
+        .engine
+        .refresh_link(
+            id,
+            &url,
+            headers.unwrap_or_default(),
+            force.unwrap_or(false),
+        )
+        .await?)
+}
+
+#[tauri::command]
 fn remove(app: TState<'_, App>, ids: Vec<DownloadId>, delete_file: bool) -> R<()> {
     Ok(app.engine.remove(ids, delete_file)?)
 }
@@ -67,20 +130,32 @@ async fn list_downloads(app: TState<'_, App>) -> R<Vec<DownloadView>> {
 }
 
 async fn path_of(app: &App, id: DownloadId) -> R<PathBuf> {
-    let v = app.engine.list().await.into_iter().find(|v| v.id == id).ok_or_else(|| err("E_NOT_FOUND", "That download is no longer in the list."))?;
+    let v = app
+        .engine
+        .list()
+        .await
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| err("E_NOT_FOUND", "That download is no longer in the list."))?;
     Ok(v.dir.join(v.file_name))
 }
 
 #[tauri::command]
 async fn open_file(handle: AppHandle, app: TState<'_, App>, id: DownloadId) -> R<()> {
     let p = path_of(&app, id).await?;
-    handle.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| err("E_OPEN", format!("Couldn't open the file: {e}")))
+    handle
+        .opener()
+        .open_path(p.to_string_lossy(), None::<&str>)
+        .map_err(|e| err("E_OPEN", format!("Couldn't open the file: {e}")))
 }
 
 #[tauri::command]
 async fn show_in_folder(handle: AppHandle, app: TState<'_, App>, id: DownloadId) -> R<()> {
     let p = path_of(&app, id).await?;
-    handle.opener().reveal_item_in_dir(p).map_err(|e| err("E_OPEN", format!("Couldn't open the folder: {e}")))
+    handle
+        .opener()
+        .reveal_item_in_dir(p)
+        .map_err(|e| err("E_OPEN", format!("Couldn't open the folder: {e}")))
 }
 
 #[tauri::command]
@@ -90,9 +165,13 @@ fn get_settings(app: TState<'_, App>) -> Config {
 
 #[tauri::command]
 fn set_settings(app: TState<'_, App>, settings: Config) -> R<Config> {
-    let mut c = Config { data_dir: Some(app.data_dir.clone()), ..settings };
+    let mut c = Config {
+        data_dir: Some(app.data_dir.clone()),
+        ..settings
+    };
     c.validate().map_err(|m| err("E_SETTINGS", m))?;
-    c.save(&app.data_dir.join("settings.json")).map_err(|e| err("E_SETTINGS", format!("Couldn't save settings: {e}")))?;
+    c.save(&app.data_dir.join("settings.json"))
+        .map_err(|e| err("E_SETTINGS", format!("Couldn't save settings: {e}")))?;
     app.engine.set_config(c.clone())?;
     *app.cfg.lock().unwrap() = c.clone();
     Ok(c)
@@ -129,12 +208,21 @@ fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
                     sizes.insert(v.id, v.size.unwrap_or(0));
                     let _ = app.emit("buddy://added", v);
                 }
-                Event::State { id, state, error, file_name, size } => {
-                    sizes.insert(id, size.unwrap_or(0));
-                    if state != State::Downloading {
+                Event::State(v) => {
+                    sizes.insert(v.id, v.size.unwrap_or(0));
+                    if v.state != State::Downloading {
                         update_window(&app, &[], &sizes);
                     }
-                    let _ = app.emit("buddy://state", json!({ "id": id, "state": state, "error": error, "fileName": file_name, "size": size }));
+                    let _ = app.emit("buddy://state", v);
+                }
+                Event::Verify { id, progress } => {
+                    let _ = app.emit("buddy://verify", json!({ "id": id, "progress": progress }));
+                }
+                Event::Network { online } => {
+                    let _ = app.emit("buddy://network", json!({ "online": online }));
+                }
+                Event::Notice { id, message } => {
+                    let _ = app.emit("buddy://notice", json!({ "id": id, "message": message }));
                 }
                 Event::Progress(items) => {
                     update_window(&app, &items, &sizes);
@@ -150,18 +238,36 @@ fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
 }
 
 fn update_window(app: &AppHandle, items: &[ProgressItem], sizes: &HashMap<DownloadId, u64>) {
-    let (done, total, speed) = items.iter().fold((0u64, 0u64, 0u64), |a, p| (a.0 + p.downloaded, a.1 + sizes.get(&p.id).copied().unwrap_or(0), a.2 + p.speed));
-    let Some(w) = app.get_webview_window("main") else { return };
+    let (done, total, speed) = items.iter().fold((0u64, 0u64, 0u64), |a, p| {
+        (
+            a.0 + p.downloaded,
+            a.1 + sizes.get(&p.id).copied().unwrap_or(0),
+            a.2 + p.speed,
+        )
+    });
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
     if items.is_empty() || total == 0 {
         let _ = w.set_title("Download Buddy");
-        let _ = w.set_progress_bar(ProgressBarState { status: Some(ProgressBarStatus::None), progress: None });
+        let _ = w.set_progress_bar(ProgressBarState {
+            status: Some(ProgressBarStatus::None),
+            progress: None,
+        });
     } else {
         let pct = (done * 100 / total).min(99);
         let _ = w.set_title(&format!("Download Buddy  {pct}%"));
-        let _ = w.set_progress_bar(ProgressBarState { status: Some(ProgressBarStatus::Normal), progress: Some(pct) });
+        let _ = w.set_progress_bar(ProgressBarState {
+            status: Some(ProgressBarStatus::Normal),
+            progress: Some(pct),
+        });
     }
     if let Some(t) = app.tray_by_id("tray") {
-        let _ = t.set_tooltip(Some(if speed > 0 { format!("Download Buddy - {:.1} MB/s", speed as f64 / 1_048_576.0) } else { "Download Buddy".into() }));
+        let _ = t.set_tooltip(Some(if speed > 0 {
+            format!("Download Buddy - {:.1} MB/s", speed as f64 / 1_048_576.0)
+        } else {
+            "Download Buddy".into()
+        }));
     }
 }
 
@@ -188,14 +294,33 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 tauri::async_runtime::spawn(async move {
                     let e = &app.state::<App>().engine;
                     let list = e.list().await;
-                    let pick = |s: &[State]| list.iter().filter(|v| s.contains(&v.state)).map(|v| v.id).collect::<Vec<_>>();
-                    let _ = if pause { e.pause(pick(&[State::Queued, State::Probing, State::Downloading])) } else { e.resume(pick(&[State::Paused])) };
+                    let pick = |s: &[State]| {
+                        list.iter()
+                            .filter(|v| s.contains(&v.state))
+                            .map(|v| v.id)
+                            .collect::<Vec<_>>()
+                    };
+                    let _ = if pause {
+                        e.pause(pick(&[
+                            State::Queued,
+                            State::Probing,
+                            State::Downloading,
+                            State::Waiting,
+                        ]))
+                    } else {
+                        e.resume(pick(&[State::Paused, State::Waiting]))
+                    };
                 });
             }
             _ => {}
         })
         .on_tray_icon_event(|tray, ev| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
                 show_main(tray.app_handle());
             }
         })
@@ -205,16 +330,28 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app)
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let data_dir = std::env::var_os("BUDDY_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("DownloadBuddy"));
+            let data_dir = std::env::var_os("BUDDY_DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    dirs::data_dir()
+                        .unwrap_or_else(|| PathBuf::from("."))
+                        .join("DownloadBuddy")
+                });
             std::fs::create_dir_all(&data_dir)?;
             let mut cfg = Config::load(&data_dir.join("settings.json"));
             cfg.data_dir = Some(data_dir.clone());
             let (engine, rx) = tauri::async_runtime::block_on(async { Engine::start(cfg.clone()) });
-            app.manage(App { engine, cfg: Mutex::new(cfg), data_dir });
+            app.manage(App {
+                engine,
+                cfg: Mutex::new(cfg),
+                data_dir,
+            });
             forward(app.handle().clone(), rx);
             setup_tray(app.handle())?;
             Ok(())
@@ -236,7 +373,23 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe_url, add_download, pause, resume, remove, list_downloads, open_file, show_in_folder, get_settings, set_settings])
+        .invoke_handler(tauri::generate_handler![
+            probe_url,
+            add_download,
+            pause,
+            resume,
+            start_now,
+            reorder,
+            set_speed_limit,
+            get_details,
+            refresh_link,
+            remove,
+            list_downloads,
+            open_file,
+            show_in_folder,
+            get_settings,
+            set_settings
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Download Buddy");
 }

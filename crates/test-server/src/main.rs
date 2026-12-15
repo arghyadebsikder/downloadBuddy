@@ -5,7 +5,10 @@ async fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     // `test-server sha256 <size> <seed>` prints the SHA-256 of what /file/<size>?seed=<seed> serves.
     if a.first().map(String::as_str) == Some("sha256") {
-        let (size, seed): (u64, u64) = (a[1].parse().unwrap(), a.get(2).and_then(|s| s.parse().ok()).unwrap_or(1));
+        let (size, seed): (u64, u64) = (
+            a[1].parse().unwrap(),
+            a.get(2).and_then(|s| s.parse().ok()).unwrap_or(1),
+        );
         let (mut h, mut buf, mut off) = (Sha256::new(), vec![0u8; 1 << 20], 0u64);
         while off < size {
             let n = (size - off).min(buf.len() as u64) as usize;

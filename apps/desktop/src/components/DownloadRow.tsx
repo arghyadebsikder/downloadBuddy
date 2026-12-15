@@ -1,7 +1,8 @@
 import clsx from "clsx";
 import { File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Package } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatEta, formatSize, formatSpeed, formatWhen, percent } from "../format";
+import { formatEta, formatSize, formatSpeed, formatWhen, percent, secondsUntil } from "../format";
+import { msg } from "../messages";
 import type { DownloadView } from "../types";
 import { Button, ProgressBar, StatusBadge } from "./ui";
 
@@ -32,33 +33,52 @@ interface Props {
   onOpen(): void;
   onMenu(e: React.MouseEvent): void;
   onRetry(): void;
+  onRefresh?(): void;
+  draggable?: boolean;
+  onDragStart?(e: React.DragEvent): void;
+  onDragOver?(e: React.DragEvent): void;
+  onDrop?(e: React.DragEvent): void;
+  dropMark?: boolean;
 }
 
-export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu, onRetry }: Props) {
+export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu, onRetry, onRefresh, draggable, onDragStart, onDragOver, onDrop, dropMark }: Props) {
   const pct = percent(v.downloaded, v.size);
   const [, tick] = useState(0);
   // The green bar of a finished download disappears after 3 s.
   const recent = v.state === "completed" && v.completedAt != null && Date.now() / 1000 - v.completedAt < 3;
   useEffect(() => { if (recent) { const t = setTimeout(() => tick((n) => n + 1), 3100); return () => clearTimeout(t); } }, [recent]);
+  // Waiting rows count down once a second.
+  useEffect(() => { if (v.state === "waiting" && v.waitReason === "retry") { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); } }, [v.state, v.waitReason]);
+
+  const left = secondsUntil(v.retryAt);
+  const waitText =
+    v.waitReason === "network" ? msg.waitNetwork
+    : v.waitReason === "diskSpace" ? msg.waitDisk
+    : left != null ? `Retrying in ${left} s${v.attempt > 1 ? ` · try ${v.attempt}` : ""}` : "Waiting";
 
   let status: React.ReactNode;
   if (v.state === "downloading") {
     const label = pct != null ? `${pct}%` : formatSize(v.downloaded);
     status = <StatusBadge state="downloading" detail={label} />;
+  } else if (v.state === "verifying") {
+    status = <StatusBadge state="verifying" detail={v.verifyProgress != null ? `Verifying ${Math.round(v.verifyProgress * 100)}%` : "Verifying"} />;
+  } else if (v.state === "waiting") {
+    status = <StatusBadge state="waiting" detail={waitText} />;
   } else status = <StatusBadge state={v.state} />;
 
   const bar =
     v.state === "completed" ? (recent ? <ProgressBar value={1} state="completed" /> : null)
     : v.state === "probing" || (v.state === "downloading" && pct == null) ? <ProgressBar value={null} state={v.state} />
     : v.state === "queued" ? <ProgressBar value={0} state="queued" />
+    : v.state === "verifying" ? <ProgressBar value={v.verifyProgress ?? null} state="verifying" />
     : <ProgressBar value={pct == null ? 0 : v.downloaded / (v.size || 1)} state={v.state} />;
 
   return (
-    <div className={clsx("row", selected && "selected")} style={style} data-state={v.state} role="row" aria-selected={selected} onClick={onSelect} onDoubleClick={onOpen} onContextMenu={onMenu}>
+    <div className={clsx("row", selected && "selected", dropMark && "drop")} style={style} data-state={v.state} role="row" aria-selected={selected} draggable={draggable} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onClick={onSelect} onDoubleClick={onOpen} onContextMenu={onMenu}>
       <span className="ficon"><FileIcon name={displayName(v)} /></span>
       <div className="name">
         <span className="t" title={displayName(v)}>{displayName(v)}</span>
-        {v.state === "failed" && v.error ? <span className="err" title={v.error.message}>{v.error.message}</span> : bar}
+        {(v.state === "failed" || v.state === "linkExpired" || (v.state === "waiting" && v.error)) && v.error ? <span className={v.state === "failed" ? "err" : "err warn"} title={v.error.message}>{v.error.message}</span> : bar}
       </div>
       <span className="num">{v.size != null ? formatSize(v.size) : "—"}</span>
       <span title={v.state === "downloading" ? `${v.connectionsActive} connections` : undefined}>{status}</span>
@@ -67,6 +87,7 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
         {v.state === "downloading" ? formatEta(v.etaSecs)
           : v.state === "completed" ? formatWhen(v.completedAt)
           : v.state === "failed" ? <Button variant="secondary" onClick={(e) => { e.stopPropagation(); onRetry(); }}>Retry</Button>
+          : v.state === "linkExpired" ? <Button variant="primary" onClick={(e) => { e.stopPropagation(); onRefresh?.(); }}>Refresh link</Button>
           : ""}
       </span>
     </div>

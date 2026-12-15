@@ -15,6 +15,9 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
   const [url, setUrl] = useState(initialUrl);
   const [name, setName] = useState("");
   const [dir, setDir] = useState(localStorage.getItem("lastDir") || settings?.downloadDir || "");
+  const [sum, setSum] = useState("");
+  const [dupAsked, setDupAsked] = useState(false);
+  const items = useDownloads((s) => s.items);
   const [check, setCheck] = useState<Check>({ s: "idle" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -38,11 +41,13 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
     return () => clearTimeout(t);
   }, [url, dir]);
 
-  const add = async (start: boolean) => {
+  const dup = Object.values(items).find((i) => i.url === url.trim() && i.state !== "failed");
+  const add = async (start: boolean, startNow = false) => {
+    if (dup && !dupAsked) return setDupAsked(true); // ask once before adding the same link again
     setBusy(true);
     setErr("");
     try {
-      await api.addDownload({ url: url.trim(), dir: dir || undefined, fileName: name || undefined, connections: settings?.maxConnections, start });
+      await api.addDownload({ url: url.trim(), dir: dir || undefined, fileName: name || undefined, connections: settings?.maxConnections, start, startNow, checksum: sum.trim() || undefined });
       localStorage.setItem("lastDir", dir);
       onClose();
     } catch (e) {
@@ -62,13 +67,14 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button disabled={!valid} loading={busy} onClick={() => add(false)}>Add paused</Button>
-          <Button variant="primary" disabled={!valid} loading={busy} onClick={() => add(true)}>{check.s === "bad" ? "Try anyway" : "Download"}</Button>
+          <Button disabled={!valid} loading={busy} onClick={() => add(true)}>Add to queue</Button>
+          <Button variant="primary" disabled={!valid} loading={busy} onClick={() => add(true, true)}>{check.s === "bad" ? "Try anyway" : "Download"}</Button>
         </>
       }
     >
       <div className="field">
         <label htmlFor="add-url">Link</label>
-        <input id="add-url" type="text" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && valid && !busy && add(true)} />
+        <input id="add-url" type="text" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && valid && !busy && add(true, true)} />
         {url && !valid && <span className="msg">{msg.invalidLink}</span>}
       </div>
       <div className="field">
@@ -83,6 +89,12 @@ export function AddDialog({ initialUrl, onClose }: { initialUrl: string; onClose
           <Button onClick={async () => { const d = await api.pickFolder(dir); if (d) setDir(d); }}>Browse</Button>
         </div>
       </div>
+      <div className="field">
+        <label htmlFor="add-sum">Checksum (optional)</label>
+        <input id="add-sum" type="text" placeholder="SHA-256, SHA-1 or MD5" value={sum} onChange={(e) => setSum(e.target.value)} />
+        <span className="help">{msg.checksumHint}</span>
+      </div>
+      {dup && dupAsked && <div className="info warn"><AlertTriangle size={16} />{msg.duplicate(dup.state)}</div>}
       {check.s === "checking" && <div className="info wait"><Loader2 size={16} className="spin" />{msg.checking}</div>}
       {info && info.ranges && <div className="info ok"><CheckCircle2 size={16} />{info.size != null ? `${formatSize(info.size)} · ` : ""}✓ Resumable · {conns} connections</div>}
       {info && !info.ranges && <div className="info warn"><AlertTriangle size={16} />{info.size != null ? `${formatSize(info.size)} · ` : ""}{msg.notResumable}</div>}

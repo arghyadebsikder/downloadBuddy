@@ -9,5 +9,8 @@ pub fn save_all(path: &Path, recs: &[&DownloadRecord]) -> std::io::Result<()> {
 }
 
 pub fn load_all(path: &Path) -> Vec<DownloadRecord> {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
