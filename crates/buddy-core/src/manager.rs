@@ -4,12 +4,12 @@ use crate::config::Config;
 use crate::error::{BuddyError, ErrorInfo, Result};
 use crate::http::{self, naming, task::*};
 use crate::limiter::Limiter;
+use crate::media::ytdlp::{MediaJob, MediaSpec, Tools};
 use crate::progress::{eta, SpeedMeter};
 use crate::retry::{classify, next_delay, ErrorClass};
 use crate::store::Store;
-use crate::types::*;
-use crate::media::ytdlp::{MediaJob, MediaSpec, Tools};
 use crate::stream::{self, Progress, StreamJob, StreamSpec};
+use crate::types::*;
 use crate::{category, verify};
 use std::{
     collections::{HashMap, HashSet},
@@ -409,11 +409,16 @@ impl Manager {
                 });
             }
             // yt-dlp's leftovers: name.f137.mp4.part, name.mp4.part, name.mp4.ytdl
-            let stem = rec.file_name.rsplit_once('.').map_or(&*rec.file_name, |(s, _)| s);
+            let stem = rec
+                .file_name
+                .rsplit_once('.')
+                .map_or(&*rec.file_name, |(s, _)| s);
             if let Ok(rd) = std::fs::read_dir(&rec.dir) {
                 for f in rd.flatten() {
                     let n = f.file_name().to_string_lossy().into_owned();
-                    if n.starts_with(&format!("{stem}.")) && (n.ends_with(".part") || n.ends_with(".ytdl")) {
+                    if n.starts_with(&format!("{stem}."))
+                        && (n.ends_with(".part") || n.ends_with(".ytdl"))
+                    {
                         let _ = std::fs::remove_file(f.path());
                     }
                 }
@@ -556,7 +561,11 @@ impl Manager {
                 }
             }
             TaskMsg::Running(id) => {
-                if self.entries.get(&id).is_some_and(|e| e.rec.state == State::Probing) {
+                if self
+                    .entries
+                    .get(&id)
+                    .is_some_and(|e| e.rec.state == State::Probing)
+                {
                     self.set_state(id, State::Downloading, None);
                 }
             }
@@ -844,7 +853,12 @@ impl Manager {
                     global_limit: self.global_limit.clone(),
                     item_limit: e.limiter.clone(),
                 };
-                e.run = Some(Run { cancel: cancel.clone(), ctx: None, prog: None, finish });
+                e.run = Some(Run {
+                    cancel: cancel.clone(),
+                    ctx: None,
+                    prog: None,
+                    finish,
+                });
                 tokio::spawn(async move {
                     let out = run_download(job, tx.clone(), cancel).await;
                     let _ = tx.send(TaskMsg::Exit(id, out));
@@ -868,12 +882,20 @@ impl Manager {
                     user_agent: self.cfg.user_agent.clone(),
                     connect_timeout_s: self.cfg.connect_timeout_s,
                     read_timeout_s: self.cfg.read_timeout_s,
-                    ffmpeg: crate::media::tools::find(self.cfg.data_dir.as_deref(), crate::media::tools::Tool::Ffmpeg),
+                    ffmpeg: crate::media::tools::find(
+                        self.cfg.data_dir.as_deref(),
+                        crate::media::tools::Tool::Ffmpeg,
+                    ),
                     limits,
                     prog: prog.clone(),
                     finish: finish.clone(),
                 };
-                e.run = Some(Run { cancel: cancel.clone(), ctx: None, prog: Some(prog), finish });
+                e.run = Some(Run {
+                    cancel: cancel.clone(),
+                    ctx: None,
+                    prog: Some(prog),
+                    finish,
+                });
                 tokio::spawn(async move {
                     let _ = tx.send(TaskMsg::Running(id));
                     let out = stream::run_stream(job, cancel).await;
@@ -888,7 +910,12 @@ impl Manager {
                     .and_then(|v| serde_json::from_value(v).ok())
                     .unwrap_or_default();
                 let tools = Tools::find(self.cfg.data_dir.as_deref());
-                e.run = Some(Run { cancel: cancel.clone(), ctx: None, prog: Some(prog.clone()), finish });
+                e.run = Some(Run {
+                    cancel: cancel.clone(),
+                    ctx: None,
+                    prog: Some(prog.clone()),
+                    finish,
+                });
                 let job = tools.map(|tools| MediaJob {
                     id,
                     url: r.url.clone(),
@@ -908,7 +935,9 @@ impl Manager {
                             let _ = tx.send(TaskMsg::Running(id));
                             crate::media::ytdlp::run_download(job, cancel).await
                         }
-                        None => Outcome::Failed(crate::media::resolver::err_tools("yt-dlp"), vec![]),
+                        None => {
+                            Outcome::Failed(crate::media::resolver::err_tools("yt-dlp"), vec![])
+                        }
                     };
                     let _ = tx.send(TaskMsg::Exit(id, out));
                 });
@@ -944,7 +973,9 @@ impl Manager {
         match (&e.run, e.rec.state) {
             (_, State::Completed) => e.rec.size.unwrap_or(0),
             (Some(Run { ctx: Some(c), .. }), _) => c.downloaded(),
-            (Some(Run { prog: Some(p), .. }), _) => p.bytes.load(std::sync::atomic::Ordering::Relaxed),
+            (Some(Run { prog: Some(p), .. }), _) => {
+                p.bytes.load(std::sync::atomic::Ordering::Relaxed)
+            }
             _ => e.rec.segments.iter().map(|s| s.done).sum(),
         }
     }
@@ -1045,7 +1076,9 @@ impl Manager {
         let mut batch = vec![];
         for e in self.entries.values_mut() {
             if e.rec.state != State::Downloading
-                || e.run.as_ref().is_none_or(|r| r.ctx.is_none() && r.prog.is_none())
+                || e.run
+                    .as_ref()
+                    .is_none_or(|r| r.ctx.is_none() && r.prog.is_none())
             {
                 continue;
             }

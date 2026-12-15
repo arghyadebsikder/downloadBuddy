@@ -197,7 +197,11 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
             if let Err(m) = validate(&mut rc) {
                 return bad(&id, &m);
             }
-            let h = headers_of(rc.cookies.as_deref(), rc.referrer.as_deref(), &rc.user_agent);
+            let h = headers_of(
+                rc.cookies.as_deref(),
+                rc.referrer.as_deref(),
+                &rc.user_agent,
+            );
             let r = tokio::time::timeout(
                 std::time::Duration::from_secs(25),
                 ctx.engine.resolve(&rc.url, &h, false),

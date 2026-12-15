@@ -7,7 +7,9 @@ pub fn netscape(host: &str, cookie_header: &str) -> String {
     let mut s = String::from("# Netscape HTTP Cookie File\n");
     let domain = host.trim_start_matches('.');
     for pair in cookie_header.split(';') {
-        let Some((k, v)) = pair.trim().split_once('=') else { continue };
+        let Some((k, v)) = pair.trim().split_once('=') else {
+            continue;
+        };
         if k.is_empty() || k.contains(['\t', '\n']) || v.contains(['\t', '\n']) {
             continue;
         }

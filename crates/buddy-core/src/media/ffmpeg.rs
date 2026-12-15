@@ -26,6 +26,8 @@ pub async fn mux(ffmpeg: &Path, inputs: &[PathBuf], out: &Path, format: &str) ->
     } else {
         let err = String::from_utf8_lossy(&o.stderr);
         let tail: String = err.lines().rev().take(3).collect::<Vec<_>>().join(" | ");
-        Err(BuddyError::Other(format!("Couldn't join the video: {tail}")))
+        Err(BuddyError::Other(format!(
+            "Couldn't join the video: {tail}"
+        )))
     }
 }

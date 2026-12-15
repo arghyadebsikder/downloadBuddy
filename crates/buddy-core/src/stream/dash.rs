@@ -50,7 +50,9 @@ pub fn expand(t: &str, id: &str, bandwidth: u64, number: u64, time: u64) -> Stri
         out.push_str(&rest[..i]);
         rest = &rest[i + 1..];
         let Some(j) = rest.find('$') else { break };
-        let (name, fmt) = rest[..j].split_once('%').map_or((&rest[..j], ""), |(a, b)| (a, b));
+        let (name, fmt) = rest[..j]
+            .split_once('%')
+            .map_or((&rest[..j], ""), |(a, b)| (a, b));
         let width: usize = fmt
             .trim_end_matches('d')
             .trim_start_matches('0')
@@ -100,23 +102,31 @@ fn seg_url(base: &Url, rel: &str) -> Result<Url> {
 
 fn representation_track(chain: &[Node], rep: Node, base: &Url, period_s: f64) -> Result<Track> {
     let id = attr(rep, "id").unwrap_or("0");
-    let bw: u64 = attr(rep, "bandwidth").and_then(|b| b.parse().ok()).unwrap_or(0);
+    let bw: u64 = attr(rep, "bandwidth")
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(0);
     let mut segs = vec![];
     let mut init = None;
     if let Some(t) = inherited(chain, "SegmentTemplate") {
-        let ts: f64 = attr(t, "timescale").and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        let ts: f64 = attr(t, "timescale")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0);
         let media = attr(t, "media").ok_or_else(|| bad("SegmentTemplate media"))?;
         if let Some(i) = attr(t, "initialization") {
             init = Some(Seg::plain(seg_url(base, &expand(i, id, bw, 0, 0))?));
         }
-        let start: u64 = attr(t, "startNumber").and_then(|v| v.parse().ok()).unwrap_or(1);
+        let start: u64 = attr(t, "startNumber")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
         if let Some(tl) = child(t, "SegmentTimeline") {
             let (mut time, mut number) = (0u64, start);
             for s in tl.children().filter(|c| c.has_tag_name("S")) {
                 if let Some(t0) = attr(s, "t").and_then(|v| v.parse().ok()) {
                     time = t0;
                 }
-                let d: u64 = attr(s, "d").and_then(|v| v.parse().ok()).ok_or_else(|| bad("S@d"))?;
+                let d: u64 = attr(s, "d")
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| bad("S@d"))?;
                 let r: i64 = attr(s, "r").and_then(|v| v.parse().ok()).unwrap_or(0);
                 let repeat = if r < 0 {
                     // until the end of the period
@@ -125,7 +135,10 @@ fn representation_track(chain: &[Node], rep: Node, base: &Url, period_s: f64) ->
                     r
                 };
                 for _ in 0..=repeat {
-                    segs.push(Seg::plain(seg_url(base, &expand(media, id, bw, number, time))?));
+                    segs.push(Seg::plain(seg_url(
+                        base,
+                        &expand(media, id, bw, number, time),
+                    )?));
                     time += d;
                     number += 1;
                 }
@@ -150,7 +163,10 @@ fn representation_track(chain: &[Node], rep: Node, base: &Url, period_s: f64) ->
             let m = attr(s, "media").ok_or_else(|| bad("SegmentURL media"))?;
             let mut seg = Seg::plain(seg_url(base, m)?);
             if let Some((a, b)) = attr(s, "mediaRange").and_then(|r| r.split_once('-')) {
-                seg.range = Some((a.parse().map_err(|_| bad("range"))?, b.parse().map_err(|_| bad("range"))?));
+                seg.range = Some((
+                    a.parse().map_err(|_| bad("range"))?,
+                    b.parse().map_err(|_| bad("range"))?,
+                ));
             }
             segs.push(seg);
         }
@@ -192,11 +208,17 @@ pub fn parse_manifest(url: &Url, text: &str) -> Result<Manifest> {
         .unwrap_or(0.0);
     let mut videos = vec![];
     let mut audios = vec![];
-    for set in period.children().filter(|c| c.has_tag_name("AdaptationSet")) {
+    for set in period
+        .children()
+        .filter(|c| c.has_tag_name("AdaptationSet"))
+    {
         let kind = attr(set, "contentType")
             .or_else(|| attr(set, "mimeType"))
             .unwrap_or("");
-        let reps: Vec<_> = set.children().filter(|c| c.has_tag_name("Representation")).collect();
+        let reps: Vec<_> = set
+            .children()
+            .filter(|c| c.has_tag_name("Representation"))
+            .collect();
         for rep in reps {
             let kind = if kind.is_empty() {
                 attr(rep, "mimeType").unwrap_or("")
@@ -211,12 +233,18 @@ pub fn parse_manifest(url: &Url, text: &str) -> Result<Manifest> {
                 continue; // subtitles, thumbnails
             }
             let track = representation_track(&chain, rep, &base, period_s)?;
-            let bw = attr(rep, "bandwidth").and_then(|b| b.parse().ok()).unwrap_or(0);
+            let bw = attr(rep, "bandwidth")
+                .and_then(|b| b.parse().ok())
+                .unwrap_or(0);
             let height = attr(rep, "height").and_then(|h| h.parse().ok());
             let r = Rendition {
                 height,
                 bandwidth: bw,
-                video: if is_video { Some(Source::Track(track)) } else { None },
+                video: if is_video {
+                    Some(Source::Track(track))
+                } else {
+                    None
+                },
                 audio: None,
             };
             if is_video {
@@ -292,7 +320,10 @@ mod tests {
 
     #[test]
     fn template_expansion() {
-        assert_eq!(expand("$RepresentationID$/seg-$Number%05d$.m4s", "v1", 5, 3, 0), "v1/seg-00003.m4s");
+        assert_eq!(
+            expand("$RepresentationID$/seg-$Number%05d$.m4s", "v1", 5, 3, 0),
+            "v1/seg-00003.m4s"
+        );
         assert_eq!(expand("t$Time$.m4s", "v1", 5, 3, 4000), "t4000.m4s");
         assert_eq!(expand("a$$b", "v1", 5, 3, 0), "a$b");
     }
@@ -303,7 +334,9 @@ mod tests {
         let mut m = parse_manifest(&Url::parse("http://h/x/m.mpd").unwrap(), mpd).unwrap();
         assert_eq!(m.info().heights, vec![360]);
         let r = m.pick(&StreamSpec::default()).unwrap();
-        let Some(Source::Track(t)) = r.video else { panic!() };
+        let Some(Source::Track(t)) = r.video else {
+            panic!()
+        };
         assert_eq!(t.segs.len(), 5);
         assert_eq!(t.segs[4].url.as_str(), "http://h/x/s5.m4s");
         assert_eq!(t.init.unwrap().url.as_str(), "http://h/x/i.mp4");
@@ -312,7 +345,9 @@ mod tests {
     #[test]
     fn protected_is_refused() {
         let mpd = r#"<MPD type="static"><Period><AdaptationSet mimeType="video/mp4"><ContentProtection schemeIdUri="urn:uuid:x"/><Representation id="r"><BaseURL>a.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>"#;
-        let e = parse_manifest(&Url::parse("http://h/m.mpd").unwrap(), mpd).err().unwrap();
+        let e = parse_manifest(&Url::parse("http://h/m.mpd").unwrap(), mpd)
+            .err()
+            .unwrap();
         assert_eq!(e.code(), "E_DRM");
     }
 }

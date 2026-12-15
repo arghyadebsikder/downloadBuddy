@@ -105,6 +105,9 @@ impl Config {
         {
             return Err("Timeouts must be between 1 and 600 seconds.".into());
         }
+        if !["mp4", "mkv", "webm"].contains(&self.media_container.as_str()) {
+            return Err("The video file type must be MP4, MKV or WebM.".into());
+        }
         std::fs::create_dir_all(&self.download_dir)
             .map_err(|_| "The download folder can't be created.".to_string())?;
         let probe = self.download_dir.join(".buddy-write-test");

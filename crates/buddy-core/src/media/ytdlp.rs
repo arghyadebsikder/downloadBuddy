@@ -141,8 +141,15 @@ pub fn parse_info(v: &Value, page_url: &str) -> Result<Parsed> {
         }));
     }
     let mut formats = vec![];
-    for f in v.get("formats").and_then(Value::as_array).into_iter().flatten() {
-        let Some(id) = s(f, "format_id") else { continue };
+    for f in v
+        .get("formats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = s(f, "format_id") else {
+            continue;
+        };
         let ext = s(f, "ext").unwrap_or_default();
         if ext == "mhtml" {
             continue; // storyboards
@@ -225,20 +232,47 @@ pub fn map_error(stderr: &str) -> BuddyError {
             "E_SIGN_IN",
             "This site wants you to be signed in. Sign in with your browser, then add the video again from the extension.",
         )
-    } else if has(&["video unavailable", "has been removed", "this video is not available", "is no longer available"]) {
+    } else if has(&[
+        "video unavailable",
+        "has been removed",
+        "this video is not available",
+        "is no longer available",
+    ]) {
         coded("E_UNAVAILABLE", "This video isn't available any more.")
     } else if has(&["http error 429", "too many requests"]) {
-        BuddyError::Throttled { code: 429, retry_after: None }
+        BuddyError::Throttled {
+            code: 429,
+            retry_after: None,
+        }
     } else if has(&["http error 403"]) {
         BuddyError::Http(403)
     } else if has(&["timed out"]) {
         BuddyError::Timeout
-    } else if has(&["getaddrinfo failed", "name or service not known", "temporary failure in name resolution", "nodename nor servname"]) {
+    } else if has(&[
+        "getaddrinfo failed",
+        "name or service not known",
+        "temporary failure in name resolution",
+        "nodename nor servname",
+    ]) {
         BuddyError::Dns
-    } else if has(&["connection reset", "connection aborted", "remote end closed", "unable to connect", "connection refused"]) {
+    } else if has(&[
+        "connection reset",
+        "connection aborted",
+        "remote end closed",
+        "unable to connect",
+        "connection refused",
+    ]) {
         BuddyError::Reset
-    } else if has(&["ffmpeg is not installed", "ffmpeg not found", "ffprobe and ffmpeg not found", "postprocessing: ffmpeg"]) {
-        coded("E_TOOLS_MISSING", "This needs FFmpeg. Install it from the setup dialog, then resume.")
+    } else if has(&[
+        "ffmpeg is not installed",
+        "ffmpeg not found",
+        "ffprobe and ffmpeg not found",
+        "postprocessing: ffmpeg",
+    ]) {
+        coded(
+            "E_TOOLS_MISSING",
+            "This needs FFmpeg. Install it from the setup dialog, then resume.",
+        )
     } else if has(&["no space left", "not enough space"]) {
         BuddyError::DiskFull
     } else {
@@ -259,7 +293,13 @@ pub fn map_error(stderr: &str) -> BuddyError {
 }
 
 /// Asks yt-dlp about a link (one video, or a playlist when the link is one).
-pub async fn info(tools: &Tools, url: &str, cookies: Option<&Path>, headers: &[(String, String)], playlist: bool) -> Result<Parsed> {
+pub async fn info(
+    tools: &Tools,
+    url: &str,
+    cookies: Option<&Path>,
+    headers: &[(String, String)],
+    playlist: bool,
+) -> Result<Parsed> {
     let mut args = tools.common();
     args.extend(["-J".into()]);
     if playlist {
@@ -289,7 +329,11 @@ pub async fn info(tools: &Tools, url: &str, cookies: Option<&Path>, headers: &[(
     parse_info(&v, url)
 }
 
-fn add_request_options(args: &mut Vec<String>, cookies: Option<&Path>, headers: &[(String, String)]) {
+fn add_request_options(
+    args: &mut Vec<String>,
+    cookies: Option<&Path>,
+    headers: &[(String, String)],
+) {
     if let Some(c) = cookies {
         args.push("--cookies".into());
         args.push(c.to_string_lossy().into_owned());
@@ -351,7 +395,10 @@ pub struct MediaJob {
 /// The download command's arguments (everything but the program).
 pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
     let mut a = j.tools.common();
-    let stem = j.file_name.rsplit_once('.').map_or(&*j.file_name, |(s, _)| s);
+    let stem = j
+        .file_name
+        .rsplit_once('.')
+        .map_or(&*j.file_name, |(s, _)| s);
     a.extend(
         [
             "--newline",
@@ -368,7 +415,10 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
         ]
         .map(String::from),
     );
-    a.extend(["--concurrent-fragments".into(), j.connections.clamp(1, 16).to_string()]);
+    a.extend([
+        "--concurrent-fragments".into(),
+        j.connections.clamp(1, 16).to_string(),
+    ]);
     a.extend([
         "-f".into(),
         j.spec
@@ -376,13 +426,28 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
             .clone()
             .unwrap_or_else(|| j.spec.preset.selector().into()),
     ]);
-    if let Some(af) = j.spec.preset.audio_format().filter(|_| j.spec.format_id.is_none()) {
-        a.extend(["-x".into(), "--audio-format".into(), af.into(), "--audio-quality".into(), "0".into()]);
+    if let Some(af) = j
+        .spec
+        .preset
+        .audio_format()
+        .filter(|_| j.spec.format_id.is_none())
+    {
+        a.extend([
+            "-x".into(),
+            "--audio-format".into(),
+            af.into(),
+            "--audio-quality".into(),
+            "0".into(),
+        ]);
     } else {
         a.extend(["--merge-output-format".into(), j.spec.container.clone()]);
     }
     if j.spec.subs {
-        a.extend(["--write-subs".into(), "--sub-langs".into(), j.spec.sub_langs.clone()]);
+        a.extend([
+            "--write-subs".into(),
+            "--sub-langs".into(),
+            j.spec.sub_langs.clone(),
+        ]);
         if j.tools.ffmpeg.is_some() && j.spec.preset.audio_format().is_none() {
             a.push("--embed-subs".into());
         }
@@ -390,7 +455,16 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
     if let Some(r) = j.rate {
         a.extend(["--limit-rate".into(), r.to_string()]);
     }
-    a.extend(["-P".into(), j.dir.to_string_lossy().into_owned(), "-o".into(), if stem.is_empty() { "%(title).150B.%(ext)s".into() } else { format!("{stem}.%(ext)s") }]);
+    a.extend([
+        "-P".into(),
+        j.dir.to_string_lossy().into_owned(),
+        "-o".into(),
+        if stem.is_empty() {
+            "%(title).150B.%(ext)s".into()
+        } else {
+            format!("{stem}.%(ext)s")
+        },
+    ]);
     add_request_options(&mut a, cookies, &j.headers);
     a.push("--".into());
     a.push(j.url.clone());
@@ -406,7 +480,9 @@ pub struct Prog {
 /// "BUDDY 1234 5678 NA" to numbers.
 pub fn parse_progress(line: &str) -> Option<Prog> {
     let rest = line.strip_prefix("BUDDY ")?;
-    let mut it = rest.split_whitespace().map(|t| t.parse::<f64>().ok().map(|x| x as u64));
+    let mut it = rest
+        .split_whitespace()
+        .map(|t| t.parse::<f64>().ok().map(|x| x as u64));
     let downloaded = it.next()??;
     let total = it.next().flatten().or_else(|| it.next().flatten());
     Some(Prog { downloaded, total })
@@ -431,9 +507,18 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| v.clone());
-    let cookie_file = match (&cookie_header, url::Url::parse(&j.url).ok().and_then(|u| u.host_str().map(String::from))) {
+    let cookie_file = match (
+        &cookie_header,
+        url::Url::parse(&j.url)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from)),
+    ) {
         (Some(c), Some(h)) => {
-            let dir = j.data_dir.clone().unwrap_or_else(std::env::temp_dir).join("tmp");
+            let dir = j
+                .data_dir
+                .clone()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("tmp");
             Some(super::cookiefile::write(&dir, &h, c)?)
         }
         _ => None,
@@ -449,7 +534,8 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
     let pid = child.id();
     let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
-    let (mut tail, mut file, mut base, mut last) = (Vec::<String>::new(), None::<String>, 0u64, 0u64);
+    let (mut tail, mut file, mut base, mut last) =
+        (Vec::<String>::new(), None::<String>, 0u64, 0u64);
     let (mut out_open, mut err_open) = (true, true);
     while out_open || err_open {
         tokio::select! {
@@ -482,7 +568,9 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
     if !status.success() {
         return Err(map_error(&tail.join("\n")));
     }
-    let path = file.ok_or_else(|| BuddyError::Other("yt-dlp finished but didn't say where it saved the file.".into()))?;
+    let path = file.ok_or_else(|| {
+        BuddyError::Other("yt-dlp finished but didn't say where it saved the file.".into())
+    })?;
     let size = tokio::fs::metadata(&path).await?.len();
     let name = Path::new(&path)
         .file_name()
@@ -505,7 +593,9 @@ mod tests {
               {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a","tbr":130.0,"filesize":1000},
               {"format_id":"137","ext":"mp4","height":1080,"vcodec":"avc1","acodec":"none","filesize_approx":50000000.0},
               {"format_id":"22","ext":"mp4","height":720,"vcodec":"avc1","acodec":"mp4a"}]});
-        let Parsed::Media(m) = parse_info(&v, "https://site/watch?v=x1&list=PL1").unwrap() else { panic!() };
+        let Parsed::Media(m) = parse_info(&v, "https://site/watch?v=x1&list=PL1").unwrap() else {
+            panic!()
+        };
         assert_eq!(m.title, "A video");
         assert_eq!(m.heights, vec![1080, 720]);
         assert!(m.has_audio);
@@ -517,35 +607,73 @@ mod tests {
 
     #[test]
     fn all_drm_formats_mean_protected() {
-        let v = json!({"id":"x","title":"t","formats":[{"format_id":"1","ext":"mp4","has_drm":true}]});
-        let Parsed::Media(m) = parse_info(&v, "https://s/x").unwrap() else { panic!() };
+        let v =
+            json!({"id":"x","title":"t","formats":[{"format_id":"1","ext":"mp4","has_drm":true}]});
+        let Parsed::Media(m) = parse_info(&v, "https://s/x").unwrap() else {
+            panic!()
+        };
         assert!(m.drm);
     }
 
     #[test]
     fn playlist_info() {
         let v = json!({"_type":"playlist","title":"Mix","entries":[{"id":"a","url":"https://s/a","title":"One","duration":10},{"id":"b","url":"https://s/b"}]});
-        let Parsed::Playlist(p) = parse_info(&v, "https://s/list").unwrap() else { panic!() };
+        let Parsed::Playlist(p) = parse_info(&v, "https://s/list").unwrap() else {
+            panic!()
+        };
         assert_eq!(p.entries.len(), 2);
         assert_eq!(p.entries[1].title, "https://s/b");
     }
 
     #[test]
     fn progress_lines() {
-        assert_eq!(parse_progress("BUDDY 500 1000 NA"), Some(Prog { downloaded: 500, total: Some(1000) }));
-        assert_eq!(parse_progress("BUDDY 500 NA 2000"), Some(Prog { downloaded: 500, total: Some(2000) }));
-        assert_eq!(parse_progress("BUDDY 500 NA NA"), Some(Prog { downloaded: 500, total: None }));
+        assert_eq!(
+            parse_progress("BUDDY 500 1000 NA"),
+            Some(Prog {
+                downloaded: 500,
+                total: Some(1000)
+            })
+        );
+        assert_eq!(
+            parse_progress("BUDDY 500 NA 2000"),
+            Some(Prog {
+                downloaded: 500,
+                total: Some(2000)
+            })
+        );
+        assert_eq!(
+            parse_progress("BUDDY 500 NA NA"),
+            Some(Prog {
+                downloaded: 500,
+                total: None
+            })
+        );
         assert_eq!(parse_progress("[download] 5%"), None);
         assert_eq!(parse_progress("BUDDY NA NA NA"), None);
     }
 
     #[test]
     fn errors_are_mapped() {
-        assert_eq!(map_error("ERROR: Unsupported URL: https://x").code(), "E_UNSUPPORTED");
-        assert_eq!(map_error("ERROR: [youtube] abc: Sign in to confirm you’re not a bot").code(), "E_SIGN_IN");
-        assert_eq!(map_error("ERROR: This video is DRM protected").code(), "E_DRM");
-        assert_eq!(map_error("ERROR: HTTP Error 429: Too Many Requests").code(), "E_HTTP_429");
-        assert_eq!(map_error("ERROR: Something odd happened").message(), "Something odd happened");
+        assert_eq!(
+            map_error("ERROR: Unsupported URL: https://x").code(),
+            "E_UNSUPPORTED"
+        );
+        assert_eq!(
+            map_error("ERROR: [youtube] abc: Sign in to confirm you’re not a bot").code(),
+            "E_SIGN_IN"
+        );
+        assert_eq!(
+            map_error("ERROR: This video is DRM protected").code(),
+            "E_DRM"
+        );
+        assert_eq!(
+            map_error("ERROR: HTTP Error 429: Too Many Requests").code(),
+            "E_HTTP_429"
+        );
+        assert_eq!(
+            map_error("ERROR: Something odd happened").message(),
+            "Something odd happened"
+        );
     }
 
     #[test]
@@ -553,11 +681,19 @@ mod tests {
         let job = MediaJob {
             id: DownloadId::new_v4(),
             url: "https://site/watch?v=1; rm -rf /".into(),
-            spec: MediaSpec { preset: Preset::P720, subs: true, ..Default::default() },
+            spec: MediaSpec {
+                preset: Preset::P720,
+                subs: true,
+                ..Default::default()
+            },
             dir: "C:/d".into(),
             file_name: "My video.mp4".into(),
             headers: vec![("Referer".into(), "https://site/".into())],
-            tools: Tools { ytdlp: "yt-dlp".into(), ffmpeg: Some("ffmpeg".into()), deno: None },
+            tools: Tools {
+                ytdlp: "yt-dlp".into(),
+                ffmpeg: Some("ffmpeg".into()),
+                deno: None,
+            },
             data_dir: None,
             rate: Some(1000),
             connections: 8,

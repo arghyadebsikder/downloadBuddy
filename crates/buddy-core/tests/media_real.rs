@@ -17,7 +17,11 @@ fn env(k: &str) -> String {
 async fn run(mut req: AddRequest, name: Option<&str>) -> (DownloadView, String, u64) {
     let data = PathBuf::from(env("BUDDY_TOOLS_DATA"));
     let dir = tempfile::tempdir().unwrap();
-    let cfg = Config { download_dir: dir.path().into(), data_dir: Some(data.clone()), ..Default::default() };
+    let cfg = Config {
+        download_dir: dir.path().into(),
+        data_dir: Some(data.clone()),
+        ..Default::default()
+    };
     let (h, mut rx) = Engine::start(cfg);
     if let Some(n) = name {
         req.file_name = Some(n.into());
@@ -26,7 +30,11 @@ async fn run(mut req: AddRequest, name: Option<&str>) -> (DownloadView, String, 
     let v = tokio::time::timeout(Duration::from_secs(90), async {
         loop {
             match rx.recv().await {
-                Ok(Event::State(v)) if v.id == id && matches!(v.state, State::Completed | State::Failed) => break v,
+                Ok(Event::State(v))
+                    if v.id == id && matches!(v.state, State::Completed | State::Failed) =>
+                {
+                    break v
+                }
                 _ => {}
             }
         }
@@ -35,7 +43,12 @@ async fn run(mut req: AddRequest, name: Option<&str>) -> (DownloadView, String, 
     .expect("timed out");
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
     let file = v.dir.join(&v.file_name);
-    let out = std::process::Command::new(data.join("tools").join("ffmpeg")).arg("-hide_banner").arg("-i").arg(&file).output().unwrap();
+    let out = std::process::Command::new(data.join("tools").join("ffmpeg"))
+        .arg("-hide_banner")
+        .arg("-i")
+        .arg(&file)
+        .output()
+        .unwrap();
     let size = std::fs::metadata(&file).unwrap().len();
     let info = String::from_utf8_lossy(&out.stderr).into_owned();
     println!("{} ({size} bytes)\n{info}", v.file_name);
@@ -53,7 +66,11 @@ fn assert_av(info: &str) {
 #[ignore = "needs the helper tools and a media server"]
 async fn dash_video_and_audio_are_joined() {
     let url = format!("{}/dash/manifest.mpd", env("BUDDY_MEDIA_URL"));
-    let (_, info, _) = run(stream_request(&url, StreamSpec::default(), None, vec![], None), Some("joined.mp4")).await;
+    let (_, info, _) = run(
+        stream_request(&url, StreamSpec::default(), None, vec![], None),
+        Some("joined.mp4"),
+    )
+    .await;
     assert_av(&info);
 }
 
@@ -61,7 +78,11 @@ async fn dash_video_and_audio_are_joined() {
 #[ignore = "needs the helper tools and a media server"]
 async fn hls_separate_audio_is_joined() {
     let url = format!("{}/hls/master.m3u8", env("BUDDY_MEDIA_URL"));
-    let (_, info, _) = run(stream_request(&url, StreamSpec::default(), None, vec![], None), Some("joined.mp4")).await;
+    let (_, info, _) = run(
+        stream_request(&url, StreamSpec::default(), None, vec![], None),
+        Some("joined.mp4"),
+    )
+    .await;
     assert_av(&info);
 }
 
@@ -71,19 +92,50 @@ async fn page_video_through_yt_dlp() {
     let url = format!("{}/page.html", env("BUDDY_MEDIA_URL"));
     let data = PathBuf::from(env("BUDDY_TOOLS_DATA"));
     let dir = tempfile::tempdir().unwrap();
-    let (h, _rx) = Engine::start(Config { download_dir: dir.path().into(), data_dir: Some(data), ..Default::default() });
-    let r = h.resolve(&url, &[("Cookie".into(), "a=1".into())], false).await.unwrap();
-    let Resolution::Media(m) = r else { panic!("{r:?}") };
+    let (h, _rx) = Engine::start(Config {
+        download_dir: dir.path().into(),
+        data_dir: Some(data),
+        ..Default::default()
+    });
+    let r = h
+        .resolve(&url, &[("Cookie".into(), "a=1".into())], false)
+        .await
+        .unwrap();
+    let Resolution::Media(m) = r else {
+        panic!("{r:?}")
+    };
     println!("resolved: {} with {} formats", m.title, m.formats.len());
 
-    let spec = MediaSpec { preset: Preset::Best, title: Some(m.title.clone()), ..Default::default() };
-    let (v, info, size) = run(media_request(&url, spec, None, vec![("Cookie".into(), "a=1".into())], None), None).await;
+    let spec = MediaSpec {
+        preset: Preset::Best,
+        title: Some(m.title.clone()),
+        ..Default::default()
+    };
+    let (v, info, size) = run(
+        media_request(
+            &url,
+            spec,
+            None,
+            vec![("Cookie".into(), "a=1".into())],
+            None,
+        ),
+        None,
+    )
+    .await;
     assert_av(&info);
-    assert!(v.file_name.starts_with("Test clip page") && v.file_name.ends_with(".mp4"), "{}", v.file_name);
+    assert!(
+        v.file_name.starts_with("Test clip page") && v.file_name.ends_with(".mp4"),
+        "{}",
+        v.file_name
+    );
     assert_eq!(v.size, Some(size));
     assert_eq!(v.downloaded, size);
 
-    let spec = MediaSpec { preset: Preset::AudioMp3, title: Some("Just the sound".into()), ..Default::default() };
+    let spec = MediaSpec {
+        preset: Preset::AudioMp3,
+        title: Some("Just the sound".into()),
+        ..Default::default()
+    };
     let (v, info, _) = run(media_request(&url, spec, None, vec![], None), None).await;
     assert_eq!(v.file_name, "Just the sound.mp3");
     assert!(info.contains("Audio: mp3") && !info.contains("Video: h264"));

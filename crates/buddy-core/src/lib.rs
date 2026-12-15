@@ -231,7 +231,14 @@ impl EngineHandle {
         headers: &[(String, String)],
         playlist: bool,
     ) -> error::Result<media::resolver::Resolution> {
-        media::resolver::resolve(&self.client, self.data_dir.as_deref(), url, headers, playlist).await
+        media::resolver::resolve(
+            &self.client,
+            self.data_dir.as_deref(),
+            url,
+            headers,
+            playlist,
+        )
+        .await
     }
 
     pub async fn tools_status(&self) -> Vec<media::tools::ToolStatus> {
@@ -252,7 +259,9 @@ impl EngineHandle {
 
     /// Replaces a managed yt-dlp that's more than a week old. Returns whether it did.
     pub async fn update_tools_if_due(&self) -> bool {
-        let Some(d) = self.data_dir.as_deref() else { return false };
+        let Some(d) = self.data_dir.as_deref() else {
+            return false;
+        };
         let t = media::tools::Tool::YtDlp;
         media::tools::update_due(d, t) && media::tools::install(t, d, &|_, _| {}).await.is_ok()
     }

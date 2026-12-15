@@ -124,7 +124,9 @@ impl Manifest {
             }
         }
         if self.renditions.is_empty() {
-            return Err(BuddyError::Other("This stream has no video to download.".into()));
+            return Err(BuddyError::Other(
+                "This stream has no video to download.".into(),
+            ));
         }
         let idx = match spec.height {
             None => 0,
@@ -210,7 +212,10 @@ impl Net {
         }
         if skip > 0 {
             let (a, b) = s.range.unwrap();
-            body = body.get(skip..(b as usize + 1).min(body.len())).unwrap_or(&[]).to_vec();
+            body = body
+                .get(skip..(b as usize + 1).min(body.len()))
+                .unwrap_or(&[])
+                .to_vec();
             let _ = a;
         }
         match &s.key {
@@ -228,7 +233,9 @@ impl Net {
         }
         let k = self.get(url).await?;
         if k.len() != 16 {
-            return Err(BuddyError::Other("The stream's decryption key isn't valid.".into()));
+            return Err(BuddyError::Other(
+                "The stream's decryption key isn't valid.".into(),
+            ));
         }
         self.keys.lock().unwrap().insert(url.to_string(), k.clone());
         Ok(k)

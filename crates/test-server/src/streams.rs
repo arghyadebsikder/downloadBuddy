@@ -47,7 +47,8 @@ pub fn explicit_iv(i: usize) -> [u8; 16] {
 }
 
 fn encrypt(data: &[u8], iv: [u8; 16]) -> Vec<u8> {
-    cbc::Encryptor::<aes::Aes128>::new(&AES_KEY.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(data)
+    cbc::Encryptor::<aes::Aes128>::new(&AES_KEY.into(), &iv.into())
+        .encrypt_padded_vec_mut::<Pkcs7>(data)
 }
 
 fn text(ct: &'static str, body: String) -> Response {
@@ -69,7 +70,9 @@ fn seed_of(variant: &str) -> u64 {
 
 fn hls_media(kind: &str, variant: &str) -> String {
     let seed = seed_of(variant);
-    let mut s = String::from("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n");
+    let mut s = String::from(
+        "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n",
+    );
     match kind {
         "aes" => s += "#EXT-X-KEY:METHOD=AES-128,URI=\"../key.bin\"\n",
         "drm" => s += "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://license\",KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"\n",
@@ -125,7 +128,9 @@ fn live_playlist(live: &Live, end_at: Option<u64>) -> String {
     let now = live.start.elapsed().as_millis() as u64 / LIVE_MS;
     let newest = end_at.map_or(now, |e| now.min(e - 1));
     let first = newest.saturating_sub(5);
-    let mut s = format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n");
+    let mut s = format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+    );
     for i in first..=newest {
         s += &format!("#EXTINF:0.6,\nlive{i}.ts\n");
     }
@@ -136,7 +141,11 @@ fn live_playlist(live: &Live, end_at: Option<u64>) -> String {
 }
 
 fn range_of(h: &HeaderMap, len: usize) -> Option<(usize, usize)> {
-    let r = h.get(header::RANGE)?.to_str().ok()?.strip_prefix("bytes=")?;
+    let r = h
+        .get(header::RANGE)?
+        .to_str()
+        .ok()?
+        .strip_prefix("bytes=")?;
     let (a, b) = r.split_once('-')?;
     let a: usize = a.parse().ok()?;
     let b = b.parse::<usize>().map_or(len - 1, |b| b.min(len - 1));
@@ -160,7 +169,11 @@ async fn hls(
         ["key.bin"] => bin(AES_KEY.to_vec()),
         [variant, "index.m3u8"] => text(M3U8, hls_media(&kind, variant)),
         [file] if file.starts_with("live") && kind == "live" => {
-            let i: usize = file.trim_start_matches("live").trim_end_matches(".ts").parse().unwrap_or(0);
+            let i: usize = file
+                .trim_start_matches("live")
+                .trim_end_matches(".ts")
+                .parse()
+                .unwrap_or(0);
             bin(seg_plain(LIVE_SEED, i))
         }
         [_, "all.ts"] if kind == "byterange" => {
@@ -183,7 +196,12 @@ async fn hls(
             if *f == "init.mp4" {
                 return bin(init_plain(seed));
             }
-            let i: usize = f.trim_start_matches("seg").split('.').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            let i: usize = f
+                .trim_start_matches("seg")
+                .split('.')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
             if kind == "flaky" && i % 2 == 0 {
                 let mut m = flaky.lock().unwrap();
                 let n = m.entry(format!("{variant}/{f}")).or_insert(0);
@@ -216,7 +234,8 @@ fn dash_manifest(kind: &str) -> String {
     } else {
         ""
     };
-    let template = |rep: &str| match kind {
+    let template = |rep: &str| {
+        match kind {
         "timeline" => format!(
             "<SegmentTemplate timescale=\"1000\" initialization=\"{rep}/init.mp4\" media=\"{rep}/t$Time$.m4s\"><SegmentTimeline><S t=\"0\" d=\"2000\" r=\"5\"/><S d=\"2000\" r=\"5\"/></SegmentTimeline></SegmentTemplate>"
         ),
@@ -230,6 +249,7 @@ fn dash_manifest(kind: &str) -> String {
         _ => format!(
             "<SegmentTemplate timescale=\"1\" duration=\"2\" startNumber=\"1\" initialization=\"$RepresentationID$/init.mp4\" media=\"$RepresentationID$/seg-$Number%05d$.m4s\"/>"
         ),
+    }
     };
     format!(
         "<?xml version=\"1.0\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT24S\" minBufferTime=\"PT2S\">\
@@ -252,7 +272,9 @@ async fn dash(Path((kind, file)): Path<(String, String)>) -> Response {
         return text("application/dash+xml", dash_manifest(&kind));
     }
     let parts: Vec<&str> = file.split('/').collect();
-    let [rep, f] = parts.as_slice() else { return StatusCode::NOT_FOUND.into_response() };
+    let [rep, f] = parts.as_slice() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let seed = seed_of(rep);
     if *f == "init.mp4" {
         return bin(init_plain(seed));
@@ -273,7 +295,9 @@ async fn dash(Path((kind, file)): Path<(String, String)>) -> Response {
 
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     let flaky = Arc::new(Mutex::new(HashMap::new()));
-    let live = Arc::new(Live { start: Instant::now() });
+    let live = Arc::new(Live {
+        start: Instant::now(),
+    });
     Router::new()
         .route(
             "/hls/{kind}/{*file}",

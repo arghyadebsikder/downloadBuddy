@@ -19,3 +19,12 @@ pnpm tauri build                # installers (src-tauri/target or target/release
 ```
 
 Requirements: Rust (stable), Node + pnpm, and on Windows the MSVC Build Tools + WebView2.
+
+## Video sites and streams
+
+The app uses yt-dlp, FFmpeg and Deno for video pages. Install them from Settings > Media > Helper
+programs. DRM-protected video is refused.
+
+Tests with the real tools are skipped by default. See the top of `crates/buddy-core/tests/tools_real.rs`
+and `media_real.rs`. The browser checks are in `apps/extension/e2e` (run `sh scripts/build-release.sh`
+and `pnpm build` in `apps/extension` first).

@@ -20,7 +20,9 @@ pub enum Resolution {
     Protected,
     Unsupported,
     NeedsSignIn,
-    ToolsMissing { tool: String },
+    ToolsMissing {
+        tool: String,
+    },
 }
 
 fn is_manifest_mime(m: &str) -> bool {
@@ -28,7 +30,11 @@ fn is_manifest_mime(m: &str) -> bool {
     m.contains("mpegurl") || m.contains("dash+xml")
 }
 
-async fn stream_resolution(client: &reqwest::Client, url: &str, headers: &[(String, String)]) -> Result<Resolution> {
+async fn stream_resolution(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> Result<Resolution> {
     let net = Net::new(client.clone(), http::header_map(headers), vec![]);
     match stream::load_manifest(&net, &http::check_url(url)?).await {
         Ok(m) => Ok(Resolution::Stream(m.info())),
@@ -50,7 +56,11 @@ pub async fn resolve(
     }
     if !playlist {
         let h = http::header_map(headers);
-        let probed = tokio::time::timeout(std::time::Duration::from_secs(15), http::probe(client, url, &h)).await;
+        let probed = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            http::probe(client, url, &h),
+        )
+        .await;
         if let Ok(Ok(p)) = &probed {
             let mime = p.mime.clone().unwrap_or_default();
             if is_manifest_mime(&mime) {
@@ -62,15 +72,36 @@ pub async fn resolve(
         }
     }
     let Some(tools) = Tools::find(data_dir) else {
-        return Ok(Resolution::ToolsMissing { tool: "yt-dlp".into() });
+        return Ok(Resolution::ToolsMissing {
+            tool: "yt-dlp".into(),
+        });
     };
-    let cookie = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("cookie")).map(|(_, v)| v.clone());
-    let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from));
+    let cookie = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+        .map(|(_, v)| v.clone());
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(String::from));
     let cookie_file = match (cookie, host) {
-        (Some(c), Some(h)) => Some(super::cookiefile::write(&data_dir.map(|d| d.join("tmp")).unwrap_or_else(std::env::temp_dir), &h, &c)?),
+        (Some(c), Some(h)) => Some(super::cookiefile::write(
+            &data_dir
+                .map(|d| d.join("tmp"))
+                .unwrap_or_else(std::env::temp_dir),
+            &h,
+            &c,
+        )?),
         _ => None,
     };
-    match ytdlp::info(&tools, url, cookie_file.as_ref().map(|c| c.path()), headers, playlist).await {
+    match ytdlp::info(
+        &tools,
+        url,
+        cookie_file.as_ref().map(|c| c.path()),
+        headers,
+        playlist,
+    )
+    .await
+    {
         Ok(Parsed::Media(m)) if m.drm => Ok(Resolution::Protected),
         Ok(Parsed::Media(m)) => Ok(Resolution::Media(Box::new(m))),
         Ok(Parsed::Playlist(p)) => Ok(Resolution::Playlist(p)),
@@ -84,7 +115,10 @@ pub async fn resolve(
 }
 
 fn base_name(title: Option<&str>, fallback: &str) -> String {
-    let t = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or(fallback);
+    let t = title
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(fallback);
     let s = naming::sanitize(t);
     s.chars().take(120).collect()
 }
@@ -130,8 +164,15 @@ pub fn stream_request(
             // .../movie/master.m3u8 -> "movie"; .../movie.m3u8 -> "movie"
             let last = segs.last()?;
             let stem = last.rsplit_once('.').map_or(*last, |(a, _)| a);
-            let generic = matches!(stem, "master" | "index" | "playlist" | "manifest" | "stream");
-            Some(if generic && segs.len() > 1 { segs[segs.len() - 2].to_string() } else { stem.to_string() })
+            let generic = matches!(
+                stem,
+                "master" | "index" | "playlist" | "manifest" | "stream"
+            );
+            Some(if generic && segs.len() > 1 {
+                segs[segs.len() - 2].to_string()
+            } else {
+                stem.to_string()
+            })
         })
         .unwrap_or_else(|| "video".into());
     let ext = if spec.audio_only { "m4a" } else { "mp4" };
@@ -163,17 +204,51 @@ mod tests {
 
     #[test]
     fn stream_names_come_from_the_path() {
-        let r = stream_request("https://cdn/movie/master.m3u8", StreamSpec::default(), None, vec![], None);
+        let r = stream_request(
+            "https://cdn/movie/master.m3u8",
+            StreamSpec::default(),
+            None,
+            vec![],
+            None,
+        );
         assert_eq!(r.file_name.unwrap(), "movie.mp4");
-        let r = stream_request("https://cdn/clip.mpd", StreamSpec { audio_only: true, ..Default::default() }, None, vec![], None);
+        let r = stream_request(
+            "https://cdn/clip.mpd",
+            StreamSpec {
+                audio_only: true,
+                ..Default::default()
+            },
+            None,
+            vec![],
+            None,
+        );
         assert_eq!(r.file_name.unwrap(), "clip.m4a");
-        let r = stream_request("https://cdn/a.m3u8", StreamSpec { title: Some("My: show?".into()), ..Default::default() }, None, vec![], None);
+        let r = stream_request(
+            "https://cdn/a.m3u8",
+            StreamSpec {
+                title: Some("My: show?".into()),
+                ..Default::default()
+            },
+            None,
+            vec![],
+            None,
+        );
         assert!(r.file_name.unwrap().starts_with("My"));
     }
 
     #[test]
     fn media_names_follow_the_preset() {
-        let r = media_request("https://s/v", MediaSpec { title: Some("Song".into()), preset: super::super::presets::Preset::AudioMp3, ..Default::default() }, None, vec![], None);
+        let r = media_request(
+            "https://s/v",
+            MediaSpec {
+                title: Some("Song".into()),
+                preset: super::super::presets::Preset::AudioMp3,
+                ..Default::default()
+            },
+            None,
+            vec![],
+            None,
+        );
         assert_eq!(r.file_name.unwrap(), "Song.mp3");
     }
 }

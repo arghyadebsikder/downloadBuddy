@@ -23,10 +23,14 @@ struct Rec {
     opened: Mutex<Vec<RequestContext>>,
     batches: Mutex<Vec<AddBatch>>,
     app_opened: Mutex<u32>,
+    videos: Mutex<Vec<RequestContext>>,
 }
 impl Hooks for Rec {
     fn open_app(&self, _: Option<String>) {
         *self.app_opened.lock().unwrap() += 1;
+    }
+    fn open_media(&self, r: RequestContext) {
+        self.videos.lock().unwrap().push(r);
     }
     fn open_add(&self, r: RequestContext) {
         self.opened.lock().unwrap().push(r);
@@ -470,4 +474,27 @@ async fn ask_before_starting_opens_the_add_dialog_but_still_accepts() {
         rig.engine.list().await.is_empty(),
         "nothing starts until the user confirms"
     );
+}
+
+#[tokio::test]
+async fn video_requests_open_the_media_dialog_and_report_what_a_link_is() {
+    let rig = rig(|_| {}).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let url = format!("{}/hls/vod/master.m3u8", rig.base);
+    assert_eq!(c.req("media_grab", ctx_for(&url)).await["ok"], true);
+    assert_eq!(rig.hooks.videos.lock().unwrap()[0].url, url);
+    assert_eq!(
+        c.req("media_grab", ctx_for("file:///etc/passwd")).await["ok"],
+        false
+    );
+    let r = c.req("media_check", ctx_for(&url)).await;
+    assert_eq!(r["payload"]["kind"], "stream", "{r}");
+    let r = c
+        .req(
+            "media_check",
+            ctx_for(&format!("{}/hls/drm/master.m3u8", rig.base)),
+        )
+        .await;
+    assert_eq!(r["payload"]["kind"], "protected", "{r}");
 }

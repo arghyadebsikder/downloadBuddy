@@ -3,8 +3,9 @@
 //   node e2e/video.mjs      (after build-release.sh and `pnpm build`)
 import { chromium } from "playwright-core";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
-import { Run, SERVER, here, sleep, workspace } from "./common.mjs";
+import { Run, SERVER, here, root, sleep, workspace } from "./common.mjs";
 
 const ws = workspace("video", 9224);
 const run = new Run(ws);
@@ -82,8 +83,32 @@ async function main() {
   // a page yt-dlp would handle, but the tools are not installed
   await run.hostRequest([`chrome-extension://${EXT_ID}/`], [{ v: 1, id: "1", type: "media_grab", payload: { url: `${SERVER}/page`, userAgent: "E2E", incognito: false, browser: "chrome" } }], { ...ws.env });
   await app.waitForSelector('.dialog:has-text("One-time setup")', { timeout: 30000 });
+  await app.locator(".trow").first().waitFor({ timeout: 30000 }).catch(() => {});
   check((await app.locator(".trow").count()) === 3, "page link without yt-dlp: the one-time setup lists the three helper tools");
   await app.keyboard.press("Escape");
+
+  // with the real helper tools (BUDDY_TOOLS_DIR) and local media made with FFmpeg (work/media)
+  if (process.env.BUDDY_TOOLS_DIR) {
+    fs.cpSync(process.env.BUDDY_TOOLS_DIR, path.join(ws.data, "tools"), { recursive: true });
+    const media = path.join(root, "work", "media");
+    const srv = http.createServer((q, r) => {
+      const f = path.join(media, path.normalize(decodeURIComponent(q.url.split("?")[0])));
+      if (!f.startsWith(media) || !fs.existsSync(f)) return r.writeHead(404).end();
+      r.writeHead(200, { "content-type": f.endsWith(".html") ? "text/html" : "video/mp4", "content-length": fs.statSync(f).size });
+      if (q.method === "HEAD") return r.end();
+      fs.createReadStream(f).pipe(r);
+    });
+    await new Promise((r) => srv.listen(8097, "127.0.0.1", r));
+    await run.hostRequest([`chrome-extension://${EXT_ID}/`], [{ v: 1, id: "2", type: "media_grab", payload: { url: "http://127.0.0.1:8097/page.html", userAgent: "E2E", incognito: false, browser: "chrome" } }], { ...ws.env });
+    await app.waitForSelector("text=Test clip page", { timeout: 60000 });
+    check(true, "real yt-dlp: the dialog shows the page's video");
+    await app.locator(".dialog button.primary").click();
+    const got = () => fs.readdirSync(ws.dl, { recursive: true }).find((f) => /Test clip page.*\.mp4$/.test(f));
+    await until(got, 60000, "media file");
+    await sleep(500);
+    check(fileSha(path.join(ws.dl, got())) === fileSha(path.join(media, "full.mp4")), "real yt-dlp: the video was saved, identical to the original (SHA-256)");
+    srv.close();
+  }
 
   // the overlay can be switched off in the extension's options
   await ui.goto(`chrome-extension://${EXT_ID}/options.html`);

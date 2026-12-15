@@ -123,7 +123,9 @@ async fn inner(job: &StreamJob, cancel: &CancellationToken) -> Result<Done> {
         }
     }
     if tracks.is_empty() {
-        return Err(BuddyError::Other("This stream has nothing to download.".into()));
+        return Err(BuddyError::Other(
+            "This stream has nothing to download.".into(),
+        ));
     }
     job.prog.set_stage(None);
     let work = work_dir(&job.dir, &job.file_name);
@@ -247,7 +249,9 @@ fn track_files(work: &Path, label: &str, t: &Track) -> Vec<PathBuf> {
 /// Joins the downloaded pieces and moves the result to its final name.
 async fn assemble(job: &StreamJob, work: &Path, tracks: &[(&str, Track)]) -> Result<Done> {
     let want = ext_of_name(&job.file_name);
-    let part = job.dir.join(format!("{}{}", job.file_name, naming::PART_SUFFIX));
+    let part = job
+        .dir
+        .join(format!("{}{}", job.file_name, naming::PART_SUFFIX));
     let mut name = job.file_name.clone();
     if tracks.len() == 1 && compatible(&tracks[0].1.ext, &want) {
         let (label, t) = &tracks[0];
@@ -293,7 +297,11 @@ async fn assemble(job: &StreamJob, work: &Path, tracks: &[(&str, Track)]) -> Res
 
 async fn finish_file(job: &StreamJob, part: &Path, name: String) -> Result<Done> {
     let final_path = naming::unique_path(&job.dir, &name);
-    let file_name = final_path.file_name().unwrap().to_string_lossy().into_owned();
+    let file_name = final_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     tokio::fs::rename(part, &final_path).await?;
     let size = tokio::fs::metadata(&final_path).await?.len();
     Ok(Done::Completed { file_name, size })
@@ -309,7 +317,9 @@ async fn record(
     use tokio::io::AsyncWriteExt;
     job.prog.live.store(true, Relaxed);
     job.prog.set_stage(Some("Recording live"));
-    let part = job.dir.join(format!("{}{}", job.file_name, naming::PART_SUFFIX));
+    let part = job
+        .dir
+        .join(format!("{}{}", job.file_name, naming::PART_SUFFIX));
     let mut out = tokio::fs::File::create(&part).await?;
     let mut next_seq: Option<u64> = None;
     let mut ext = String::from("ts");
@@ -396,7 +406,9 @@ async fn record(
             None => {
                 name = format!(
                     "{}.{ext}",
-                    job.file_name.rsplit_once('.').map_or(&*job.file_name, |(a, _)| a)
+                    job.file_name
+                        .rsplit_once('.')
+                        .map_or(&*job.file_name, |(a, _)| a)
                 );
             }
         }

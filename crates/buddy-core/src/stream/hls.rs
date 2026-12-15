@@ -33,9 +33,7 @@ pub async fn parse_manifest(net: &Net, url: &Url, bytes: &[u8]) -> Result<Manife
                     audio,
                 });
             }
-            renditions.sort_by(|a, b| {
-                (b.height, b.bandwidth).cmp(&(a.height, a.bandwidth))
-            });
+            renditions.sort_by(|a, b| (b.height, b.bandwidth).cmp(&(a.height, a.bandwidth)));
             let audio_only = m
                 .alternatives
                 .iter()
@@ -136,7 +134,9 @@ pub fn media_track(base: &Url, p: &m3u8_rs::MediaPlaylist) -> Result<Track> {
                 return Err(drm_error());
             }
             key = match (&k.method, &k.uri) {
-                (KeyMethod::AES128, Some(u)) => Some(Arc::new(super::Key { url: join(base, u)? })),
+                (KeyMethod::AES128, Some(u)) => Some(Arc::new(super::Key {
+                    url: join(base, u)?,
+                })),
                 _ => None,
             };
             key_iv = k.iv.as_deref().and_then(parse_iv);
@@ -220,7 +220,10 @@ mod tests {
     fn key_and_iv_carry_over() {
         let t = track("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"../k.bin\"\n#EXTINF:2,\na.ts\n#EXTINF:2,\nb.ts\n#EXT-X-ENDLIST\n").unwrap();
         assert_eq!(t.segs.len(), 2);
-        assert_eq!(t.segs[0].key.as_ref().unwrap().url.as_str(), "http://h/a/k.bin");
+        assert_eq!(
+            t.segs[0].key.as_ref().unwrap().url.as_str(),
+            "http://h/a/k.bin"
+        );
         assert!(t.segs[1].key.is_some());
         assert_eq!(t.segs[1].iv.unwrap()[15], 8); // implicit IV = media sequence
         assert_eq!(t.segs[0].url.as_str(), "http://h/a/b/a.ts");
@@ -252,6 +255,9 @@ mod tests {
     #[test]
     fn explicit_iv_is_padded() {
         assert_eq!(parse_iv("0x01").unwrap()[15], 1);
-        assert_eq!(parse_iv("0xA0A0A0A0A0A0A0A0A0A0A0A0A0A0A001").unwrap()[0], 0xA0);
+        assert_eq!(
+            parse_iv("0xA0A0A0A0A0A0A0A0A0A0A0A0A0A0A001").unwrap()[0],
+            0xA0
+        );
     }
 }

@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "buddy-core",
  "fastrand",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs 6.0.0",
  "serde_json",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "download-buddy"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "buddy-core",
  "dirs 6.0.0",
@@ -4254,7 +4254,7 @@ dependencies = [
 
 [[package]]
 name = "test-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes",
  "axum",

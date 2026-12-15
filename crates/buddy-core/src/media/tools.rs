@@ -149,7 +149,8 @@ pub async fn status(data_dir: Option<&Path>) -> Vec<ToolStatus> {
     let mut v = vec![];
     for t in ALL {
         let path = find(data_dir, t);
-        let managed = data_dir.is_some_and(|d| path.as_deref().is_some_and(|p| p.starts_with(tools_dir(d))));
+        let managed =
+            data_dir.is_some_and(|d| path.as_deref().is_some_and(|p| p.starts_with(tools_dir(d))));
         let version = match &path {
             Some(p) => version(p, t).await,
             None => None,
@@ -179,7 +180,13 @@ pub fn checksum_for(list: &str, file: &str) -> Option<String> {
         }
     }
     // PowerShell's Get-FileHash layout (Deno on Windows): "Hash : <SHA256>" then "Path : …\<name>".
-    let field = |key: &str| list.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim()));
+    let field = |key: &str| {
+        list.lines().find_map(|l| {
+            l.split_once(':')
+                .filter(|(k, _)| k.trim() == key)
+                .map(|(_, v)| v.trim())
+        })
+    };
     if let (Some(h), Some(p)) = (field("Hash"), field("Path")) {
         if is_hash(h) && p.rsplit(['\\', '/']).next() == Some(file) {
             return Some(h.to_lowercase());
@@ -215,12 +222,18 @@ pub async fn install_from(
         .text()
         .await?;
     let want = checksum_for(&sums, &src.file).ok_or_else(|| {
-        BuddyError::Other(format!("The publisher's checksum list has no entry for {}.", src.file))
+        BuddyError::Other(format!(
+            "The publisher's checksum list has no entry for {}.",
+            src.file
+        ))
     })?;
     let tmp = dir.join(format!("{}.download", t.name()));
     let resp = client.get(&src.url).send().await?;
     if !resp.status().is_success() {
-        return Err(crate::http::status_error(resp.status().as_u16(), resp.headers()));
+        return Err(crate::http::status_error(
+            resp.status().as_u16(),
+            resp.headers(),
+        ));
     }
     let total = resp.content_length();
     let mut file = tokio::fs::File::create(&tmp).await?;
@@ -237,12 +250,19 @@ pub async fn install_from(
     }
     file.flush().await?;
     drop(file);
-    let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let got: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if got != want {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err(BuddyError::Coded(
             "E_TOOL_CHECKSUM".into(),
-            format!("{} didn't match its published checksum, so it was not installed.", t.name()),
+            format!(
+                "{} didn't match its published checksum, so it was not installed.",
+                t.name()
+            ),
         ));
     }
     let dest = dir.join(t.exe());
@@ -269,9 +289,16 @@ pub async fn install_from(
     Ok(dest)
 }
 
-pub async fn install(t: Tool, data_dir: &Path, progress: &(dyn Fn(u64, Option<u64>) + Sync)) -> Result<PathBuf> {
+pub async fn install(
+    t: Tool,
+    data_dir: &Path,
+    progress: &(dyn Fn(u64, Option<u64>) + Sync),
+) -> Result<PathBuf> {
     let src = source(t).ok_or_else(|| {
-        BuddyError::Other(format!("There is no download of {} for this system. Install it with your package manager.", t.name()))
+        BuddyError::Other(format!(
+            "There is no download of {} for this system. Install it with your package manager.",
+            t.name()
+        ))
     })?;
     install_from(&src, t, data_dir, progress).await
 }
@@ -297,9 +324,13 @@ fn unzip(zip: &Path, dir: &Path, entries: &[(String, String)]) -> Result<()> {
                     .map(|f| f.name().ends_with(suffix.as_str()) && !f.is_dir())
                     .unwrap_or(false)
             })
-            .ok_or_else(|| BuddyError::Other(format!("{name} is not in the downloaded archive.")))?;
+            .ok_or_else(|| {
+                BuddyError::Other(format!("{name} is not in the downloaded archive."))
+            })?;
         let tmp = dir.join(format!("{name}.new"));
-        let mut f = a.by_index(idx).map_err(|e| BuddyError::Other(e.to_string()))?;
+        let mut f = a
+            .by_index(idx)
+            .map_err(|e| BuddyError::Other(e.to_string()))?;
         std::io::copy(&mut f, &mut std::fs::File::create(&tmp)?)?;
         let dest = dir.join(name);
         if dest.exists() {
@@ -335,9 +366,18 @@ mod tests {
         let list = format!("{h}  yt-dlp.exe\n{}  other\n", "b".repeat(64));
         assert_eq!(checksum_for(&list, "yt-dlp.exe"), Some(h.clone()));
         assert_eq!(checksum_for(&list, "nope"), None);
-        assert_eq!(checksum_for(&format!("{h} *file.zip\n"), "file.zip"), Some(h.clone()));
-        assert_eq!(checksum_for(&format!("{h}\n"), "whatever.zip"), Some(h.clone()));
-        let ps = format!("\r\nAlgorithm : SHA256\r\nHash      : {}\r\nPath      : C:\\a\\x\\deno.zip\r\n", h.to_uppercase());
+        assert_eq!(
+            checksum_for(&format!("{h} *file.zip\n"), "file.zip"),
+            Some(h.clone())
+        );
+        assert_eq!(
+            checksum_for(&format!("{h}\n"), "whatever.zip"),
+            Some(h.clone())
+        );
+        let ps = format!(
+            "\r\nAlgorithm : SHA256\r\nHash      : {}\r\nPath      : C:\\a\\x\\deno.zip\r\n",
+            h.to_uppercase()
+        );
         assert_eq!(checksum_for(&ps, "deno.zip"), Some(h));
         assert_eq!(checksum_for(&ps, "other.zip"), None);
     }

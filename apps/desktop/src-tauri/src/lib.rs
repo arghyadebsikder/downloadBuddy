@@ -145,7 +145,11 @@ async fn media_resolve(
 ) -> R<media::resolver::Resolution> {
     Ok(app
         .engine
-        .resolve(&url, &headers.unwrap_or_default(), playlist.unwrap_or(false))
+        .resolve(
+            &url,
+            &headers.unwrap_or_default(),
+            playlist.unwrap_or(false),
+        )
         .await?)
 }
 
@@ -159,7 +163,13 @@ async fn media_add(
     dir: Option<String>,
     source: Option<String>,
 ) -> R<String> {
-    let req = media::resolver::media_request(&url, spec, dir.map(PathBuf::from), headers.unwrap_or_default(), source);
+    let req = media::resolver::media_request(
+        &url,
+        spec,
+        dir.map(PathBuf::from),
+        headers.unwrap_or_default(),
+        source,
+    );
     Ok(app.engine.add(req).await?.to_string())
 }
 
@@ -175,8 +185,17 @@ async fn media_add_playlist(
 ) -> R<Vec<String>> {
     let mut ids = vec![];
     for (url, title) in entries {
-        let s = media::ytdlp::MediaSpec { title: Some(title), ..spec.clone() };
-        let req = media::resolver::media_request(&url, s, dir.clone().map(PathBuf::from), headers.clone().unwrap_or_default(), source.clone());
+        let s = media::ytdlp::MediaSpec {
+            title: Some(title),
+            ..spec.clone()
+        };
+        let req = media::resolver::media_request(
+            &url,
+            s,
+            dir.clone().map(PathBuf::from),
+            headers.clone().unwrap_or_default(),
+            source.clone(),
+        );
         ids.push(app.engine.add(req).await?.to_string());
     }
     Ok(ids)
@@ -192,7 +211,13 @@ async fn stream_add(
     dir: Option<String>,
     source: Option<String>,
 ) -> R<String> {
-    let req = media::resolver::stream_request(&url, spec, dir.map(PathBuf::from), headers.unwrap_or_default(), source);
+    let req = media::resolver::stream_request(
+        &url,
+        spec,
+        dir.map(PathBuf::from),
+        headers.unwrap_or_default(),
+        source,
+    );
     Ok(app.engine.add(req).await?.to_string())
 }
 
@@ -208,7 +233,11 @@ async fn tools_status(app: TState<'_, App>) -> R<Vec<media::tools::ToolStatus>> 
 
 /// Downloads and verifies one helper program; progress arrives as `buddy://tools` events.
 #[tauri::command]
-async fn tools_install(handle: AppHandle, app: TState<'_, App>, tool: String) -> R<Vec<media::tools::ToolStatus>> {
+async fn tools_install(
+    handle: AppHandle,
+    app: TState<'_, App>,
+    tool: String,
+) -> R<Vec<media::tools::ToolStatus>> {
     let t = media::tools::Tool::parse(&tool).ok_or_else(|| err("E_TOOL", "Unknown tool."))?;
     let h = handle.clone();
     let name = tool.clone();
@@ -218,8 +247,12 @@ async fn tools_install(handle: AppHandle, app: TState<'_, App>, tool: String) ->
         .install_tool(t, &move |done, total| {
             // at most ~10 events a second
             let step = done / 100_000;
-            if last.swap(step, std::sync::atomic::Ordering::Relaxed) != step || Some(done) == total {
-                let _ = h.emit("buddy://tools", json!({ "tool": name, "done": done, "total": total }));
+            if last.swap(step, std::sync::atomic::Ordering::Relaxed) != step || Some(done) == total
+            {
+                let _ = h.emit(
+                    "buddy://tools",
+                    json!({ "tool": name, "done": done, "total": total }),
+                );
             }
         })
         .await;

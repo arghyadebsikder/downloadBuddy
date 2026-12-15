@@ -11,7 +11,10 @@ use test_server::streams::{init_plain, seg_plain, LIVE_SEED, SEG, SEGMENTS};
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 
 async fn server() -> String {
-    format!("http://{}", test_server::serve(([127, 0, 0, 1], 0).into()).await)
+    format!(
+        "http://{}",
+        test_server::serve(([127, 0, 0, 1], 0).into()).await
+    )
 }
 
 fn cfg(dir: &Path) -> Config {
@@ -29,7 +32,11 @@ async fn finish(rx: &mut Receiver<Event>, id: DownloadId, secs: u64) -> Download
             Err(_) => panic!("timed out"),
             Ok(Err(RecvError::Lagged(_))) => continue,
             Ok(Err(e)) => panic!("{e}"),
-            Ok(Ok(Event::State(v))) if v.id == id && matches!(v.state, State::Completed | State::Failed) => return v,
+            Ok(Ok(Event::State(v)))
+                if v.id == id && matches!(v.state, State::Completed | State::Failed) =>
+            {
+                return v
+            }
             _ => {}
         }
     }
@@ -43,7 +50,11 @@ fn segs(seed: u64, n: usize) -> Vec<Vec<u8>> {
     (0..n).map(|i| seg_plain(seed, i)).collect()
 }
 
-async fn grab(path: String, name: &str, spec: StreamSpec) -> (DownloadView, Vec<u8>, tempfile::TempDir) {
+async fn grab(
+    path: String,
+    name: &str,
+    spec: StreamSpec,
+) -> (DownloadView, Vec<u8>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let (h, mut rx) = Engine::start(cfg(dir.path()));
     let mut req = stream_request(&path, spec, None, vec![], None);
@@ -59,7 +70,10 @@ async fn grab(path: String, name: &str, spec: StreamSpec) -> (DownloadView, Vec<
 }
 
 fn spec720() -> StreamSpec {
-    StreamSpec { height: Some(720), ..Default::default() }
+    StreamSpec {
+        height: Some(720),
+        ..Default::default()
+    }
 }
 
 fn no_ffmpeg() -> bool {
@@ -72,15 +86,31 @@ async fn hls_vod_downloads_in_order() {
     let (v, data, dir) = grab(format!("{s}/hls/vod/master.m3u8"), "out.ts", spec720()).await;
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
     assert_eq!(data, concat(segs(720, SEGMENTS)));
-    assert!(!dir.path().join("out.ts.buddyparts").exists(), "work folder is cleaned up");
+    assert!(
+        !dir.path().join("out.ts.buddyparts").exists(),
+        "work folder is cleaned up"
+    );
 }
 
 #[tokio::test]
 async fn quality_choice_follows_the_height() {
     let s = server().await;
-    let (_, data, _d) = grab(format!("{s}/hls/vod/master.m3u8"), "out.ts", StreamSpec { height: Some(480), ..Default::default() }).await;
+    let (_, data, _d) = grab(
+        format!("{s}/hls/vod/master.m3u8"),
+        "out.ts",
+        StreamSpec {
+            height: Some(480),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(data, concat(segs(360, SEGMENTS)));
-    let (_, best, _d) = grab(format!("{s}/hls/vod/master.m3u8"), "out.ts", StreamSpec::default()).await;
+    let (_, best, _d) = grab(
+        format!("{s}/hls/vod/master.m3u8"),
+        "out.ts",
+        StreamSpec::default(),
+    )
+    .await;
     assert_eq!(best, concat(segs(720, SEGMENTS)));
 }
 
@@ -107,7 +137,12 @@ async fn hls_fmp4_gets_its_init_segment() {
 #[tokio::test]
 async fn hls_byte_ranges() {
     let s = server().await;
-    let (v, data, _d) = grab(format!("{s}/hls/byterange/master.m3u8"), "out.ts", spec720()).await;
+    let (v, data, _d) = grab(
+        format!("{s}/hls/byterange/master.m3u8"),
+        "out.ts",
+        spec720(),
+    )
+    .await;
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
     let mut all = vec![0u8; SEG * SEGMENTS];
     test_server::fill(720, 0, 0, &mut all);
@@ -150,20 +185,40 @@ async fn resolver_reports_streams_and_protection() {
     let s = server().await;
     let dir = tempfile::tempdir().unwrap();
     let (h, _rx) = Engine::start(cfg(dir.path()));
-    match h.resolve(&format!("{s}/hls/vod/master.m3u8"), &[], false).await.unwrap() {
+    match h
+        .resolve(&format!("{s}/hls/vod/master.m3u8"), &[], false)
+        .await
+        .unwrap()
+    {
         Resolution::Stream(i) => {
             assert_eq!(i.heights, vec![720, 360]);
             assert!(!i.live);
         }
         r => panic!("{r:?}"),
     }
-    assert!(matches!(h.resolve(&format!("{s}/hls/drm/master.m3u8"), &[], false).await.unwrap(), Resolution::Protected));
-    assert!(matches!(h.resolve(&format!("{s}/hls/live/index.m3u8"), &[], false).await.unwrap(), Resolution::Stream(i) if i.live));
-    match h.resolve(&format!("{s}/dash/template/manifest.mpd"), &[], false).await.unwrap() {
+    assert!(matches!(
+        h.resolve(&format!("{s}/hls/drm/master.m3u8"), &[], false)
+            .await
+            .unwrap(),
+        Resolution::Protected
+    ));
+    assert!(
+        matches!(h.resolve(&format!("{s}/hls/live/index.m3u8"), &[], false).await.unwrap(), Resolution::Stream(i) if i.live)
+    );
+    match h
+        .resolve(&format!("{s}/dash/template/manifest.mpd"), &[], false)
+        .await
+        .unwrap()
+    {
         Resolution::Stream(i) => assert_eq!(i.heights, vec![720, 360]),
         r => panic!("{r:?}"),
     }
-    assert!(matches!(h.resolve(&format!("{s}/file/1000"), &[], false).await.unwrap(), Resolution::Direct));
+    assert!(matches!(
+        h.resolve(&format!("{s}/file/1000"), &[], false)
+            .await
+            .unwrap(),
+        Resolution::Direct
+    ));
 }
 
 #[tokio::test]
@@ -173,7 +228,10 @@ async fn dash_audio_track_downloads() {
         let (v, data, _d) = grab(
             format!("{s}/dash/{kind}/manifest.mpd"),
             "a.m4a",
-            StreamSpec { audio_only: true, ..Default::default() },
+            StreamSpec {
+                audio_only: true,
+                ..Default::default()
+            },
         )
         .await;
         assert_eq!(v.state, State::Completed, "{kind}: {:?}", v.error);
@@ -189,7 +247,12 @@ async fn dash_video_needs_ffmpeg_to_join_audio() {
         return;
     }
     let s = server().await;
-    let (v, _, _d) = grab(format!("{s}/dash/template/manifest.mpd"), "v.mp4", spec720()).await;
+    let (v, _, _d) = grab(
+        format!("{s}/dash/template/manifest.mpd"),
+        "v.mp4",
+        spec720(),
+    )
+    .await;
     assert_eq!(v.state, State::Failed);
     assert_eq!(v.error.unwrap().code, "E_TOOLS_MISSING");
 }
@@ -198,8 +261,17 @@ async fn dash_video_needs_ffmpeg_to_join_audio() {
 async fn pause_then_resume_keeps_finished_segments() {
     let s = server().await;
     let dir = tempfile::tempdir().unwrap();
-    let (h, mut rx) = Engine::start(Config { max_connections: 2, ..cfg(dir.path()) });
-    let mut req = stream_request(&format!("{s}/hls/slow/master.m3u8"), spec720(), None, vec![], None);
+    let (h, mut rx) = Engine::start(Config {
+        max_connections: 2,
+        ..cfg(dir.path())
+    });
+    let mut req = stream_request(
+        &format!("{s}/hls/slow/master.m3u8"),
+        spec720(),
+        None,
+        vec![],
+        None,
+    );
     req.file_name = Some("slow.ts".into());
     req.connections = Some(2);
     let id = h.add(req).await.unwrap();
@@ -207,7 +279,13 @@ async fn pause_then_resume_keeps_finished_segments() {
     let work: PathBuf = dir.path().join("slow.ts.buddyparts");
     let t = Instant::now();
     loop {
-        let n = std::fs::read_dir(&work).map(|d| d.flatten().filter(|f| !f.file_name().to_string_lossy().ends_with(".tmp")).count()).unwrap_or(0);
+        let n = std::fs::read_dir(&work)
+            .map(|d| {
+                d.flatten()
+                    .filter(|f| !f.file_name().to_string_lossy().ends_with(".tmp"))
+                    .count()
+            })
+            .unwrap_or(0);
         if n >= 3 {
             break;
         }
@@ -222,24 +300,47 @@ async fn pause_then_resume_keeps_finished_segments() {
     h.resume(vec![id]).unwrap();
     let v = finish(&mut rx, id, 30).await;
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
-    assert_eq!(std::fs::read(dir.path().join(&v.file_name)).expect(&format!("{:?} in {:?}", v.file_name, std::fs::read_dir(dir.path()).unwrap().flatten().map(|f| f.file_name()).collect::<Vec<_>>())), concat(segs(720, SEGMENTS)));
+    assert_eq!(
+        std::fs::read(dir.path().join(&v.file_name)).expect(&format!(
+            "{:?} in {:?}",
+            v.file_name,
+            std::fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .map(|f| f.file_name())
+                .collect::<Vec<_>>()
+        )),
+        concat(segs(720, SEGMENTS))
+    );
 }
 
 fn live_pieces(data: &[u8]) -> Vec<usize> {
     assert_eq!(data.len() % SEG, 0);
     (0..data.len() / SEG)
-        .map(|k| (0..64).find(|i| seg_plain(LIVE_SEED, *i) == data[k * SEG..(k + 1) * SEG]).expect("a known segment"))
+        .map(|k| {
+            (0..64)
+                .find(|i| seg_plain(LIVE_SEED, *i) == data[k * SEG..(k + 1) * SEG])
+                .expect("a known segment")
+        })
         .collect()
 }
 
 #[tokio::test]
 async fn live_recording_ends_with_the_stream() {
     let s = server().await;
-    let (v, data, _d) = grab(format!("{s}/hls/live/index.m3u8?end=7"), "live.ts", StreamSpec::default()).await;
+    let (v, data, _d) = grab(
+        format!("{s}/hls/live/index.m3u8?end=7"),
+        "live.ts",
+        StreamSpec::default(),
+    )
+    .await;
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
     let pieces = live_pieces(&data);
     assert!(pieces.len() >= 5, "{pieces:?}");
-    assert!(pieces.windows(2).all(|w| w[1] == w[0] + 1), "in order, no repeats: {pieces:?}");
+    assert!(
+        pieces.windows(2).all(|w| w[1] == w[0] + 1),
+        "in order, no repeats: {pieces:?}"
+    );
     assert_eq!(*pieces.last().unwrap(), 6);
 }
 
@@ -248,7 +349,13 @@ async fn stop_recording_keeps_the_file() {
     let s = server().await;
     let dir = tempfile::tempdir().unwrap();
     let (h, mut rx) = Engine::start(cfg(dir.path()));
-    let mut req = stream_request(&format!("{s}/hls/live/index.m3u8"), StreamSpec::default(), None, vec![], None);
+    let mut req = stream_request(
+        &format!("{s}/hls/live/index.m3u8"),
+        StreamSpec::default(),
+        None,
+        vec![],
+        None,
+    );
     req.file_name = Some("rec.ts".into());
     let id = h.add(req).await.unwrap();
     tokio::time::sleep(Duration::from_millis(3200)).await;
@@ -267,13 +374,23 @@ async fn removing_a_stream_download_cleans_up() {
     let s = server().await;
     let dir = tempfile::tempdir().unwrap();
     let (h, _rx) = Engine::start(cfg(dir.path()));
-    let mut req = stream_request(&format!("{s}/hls/slow/master.m3u8"), spec720(), None, vec![], None);
+    let mut req = stream_request(
+        &format!("{s}/hls/slow/master.m3u8"),
+        spec720(),
+        None,
+        vec![],
+        None,
+    );
     req.file_name = Some("gone.ts".into());
     let id = h.add(req).await.unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
     h.remove(vec![id], true).unwrap();
     tokio::time::sleep(Duration::from_millis(600)).await;
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing left behind");
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "nothing left behind"
+    );
 }
 
 // ---------- tools manager (against the test server, never the internet) ----------
@@ -292,9 +409,12 @@ async fn tool_install_verifies_the_checksum() {
     let s = server().await;
     let dir = tempfile::tempdir().unwrap();
     let seen = std::sync::atomic::AtomicU64::new(0);
-    let p = tools::install_from(&source(&s, 300_000, false), tools::Tool::YtDlp, dir.path(), &|d, _| {
-        seen.store(d, std::sync::atomic::Ordering::Relaxed)
-    })
+    let p = tools::install_from(
+        &source(&s, 300_000, false),
+        tools::Tool::YtDlp,
+        dir.path(),
+        &|d, _| seen.store(d, std::sync::atomic::Ordering::Relaxed),
+    )
     .await
     .unwrap();
     assert!(p.is_file());
@@ -307,10 +427,29 @@ async fn tool_install_verifies_the_checksum() {
 async fn tool_with_a_wrong_checksum_is_not_installed() {
     let s = server().await;
     let dir = tempfile::tempdir().unwrap();
-    let e = tools::install_from(&source(&s, 300_000, true), tools::Tool::YtDlp, dir.path(), &|_, _| {})
-        .await
-        .unwrap_err();
+    let e = tools::install_from(
+        &source(&s, 300_000, true),
+        tools::Tool::YtDlp,
+        dir.path(),
+        &|_, _| {},
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.code(), "E_TOOL_CHECKSUM");
-    assert!(tools::find(Some(dir.path()), tools::Tool::YtDlp).is_none() || !dir.path().join("tools").join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" }).exists());
-    assert!(!dir.path().join("tools/yt-dlp.download").exists(), "the bad file is deleted");
+    assert!(
+        tools::find(Some(dir.path()), tools::Tool::YtDlp).is_none()
+            || !dir
+                .path()
+                .join("tools")
+                .join(if cfg!(windows) {
+                    "yt-dlp.exe"
+                } else {
+                    "yt-dlp"
+                })
+                .exists()
+    );
+    assert!(
+        !dir.path().join("tools/yt-dlp.download").exists(),
+        "the bad file is deleted"
+    );
 }
