@@ -4,7 +4,8 @@ import { api, errText } from "../api";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
 import { browserName } from "../browsers";
-import type { BrowserRow, Settings } from "../types";
+import type { BrowserRow, Preset, Settings } from "../types";
+import { ToolsPanel } from "./ToolsPanel";
 import { Button, Dialog } from "./ui";
 
 export function SettingsDialog({ onClose }: { onClose(): void }) {
@@ -13,7 +14,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const toast = useDownloads((s) => s.toast);
   const [s, setS] = useState<Settings>(current);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<"general" | "browser">("general");
+  const [tab, setTab] = useState<"general" | "browser" | "media">("general");
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((p) => ({ ...p, [k]: v }));
   const submit = async () => {
     try { await save(s); toast("success", msg.settingsSaved); onClose(); } catch (e) { setErr(errText(e)); }
@@ -21,9 +22,9 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   return (
     <Dialog title="Settings" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit}>Save</Button></>}>
       <div className="tabs" role="tablist">
-        {(["general", "browser"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : "Browser"}</button>)}
+        {(["general", "browser", "media"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : t === "browser" ? "Browser" : "Media"}</button>)}
       </div>
-      {tab === "browser" ? <BrowserTab s={s} set={set} /> : <>
+      {tab === "browser" ? <BrowserTab s={s} set={set} /> : tab === "media" ? <MediaTab s={s} set={set} /> : <>
       <div className="field">
         <label htmlFor="s-dir">Download folder</label>
         <div className="with-btn">
@@ -106,6 +107,31 @@ function BrowserTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k
         <label htmlFor="s-ex">Sites that are never captured (one per line, e.g. *.mybank.com)</label>
         <textarea id="s-ex" rows={3} value={s.captureExcludedSites.join("\n")} onChange={(e) => set("captureExcludedSites", e.target.value.split(/\n/).map((x) => x.trim()).filter(Boolean))} />
       </div>
+    </>
+  );
+}
+
+const QUALITIES: [Preset, string][] = [["best", "Best quality"], ["p1080", "1080p"], ["p720", "720p"], ["p480", "480p"], ["audioMp3", "Audio only (MP3)"], ["audioM4a", "Audio only (M4A)"]];
+
+function MediaTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void }) {
+  return (
+    <>
+      <div className="field">
+        <label htmlFor="s-mq">Default quality</label>
+        <select id="s-mq" value={s.mediaQuality} onChange={(e) => set("mediaQuality", e.target.value as Preset)}>
+          {QUALITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="s-mc">Video file type</label>
+        <select id="s-mc" value={s.mediaContainer} onChange={(e) => set("mediaContainer", e.target.value as Settings["mediaContainer"])}>
+          <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>
+        </select>
+      </div>
+      <div className="field check"><label><input type="checkbox" checked={s.mediaSubs} onChange={(e) => set("mediaSubs", e.target.checked)} /> Include subtitles when the video has them</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.mediaCookies} onChange={(e) => set("mediaCookies", e.target.checked)} /> Use my browser's sign-in for the page (for sites that need an account)</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.ytdlpAutoUpdate} onChange={(e) => set("ytdlpAutoUpdate", e.target.checked)} /> Update yt-dlp every week</label></div>
+      <div className="field"><label>Helper programs</label><ToolsPanel /></div>
     </>
   );
 }

@@ -2,13 +2,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api", () => ({
-  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null) },
+  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn() },
   errText: (e: unknown) => (e as { message: string }).message,
+  onToolProgress: vi.fn().mockResolvedValue(() => {}),
 }));
 
 import { api } from "../api";
 import { AddDialog } from "../components/AddDialog";
 import { SegmentMap } from "../components/DetailsPanel";
+import { MediaDialog } from "../components/MediaDialog";
 import { DownloadRow } from "../components/DownloadRow";
 import { RefreshDialog } from "../components/RefreshDialog";
 import { SelectLinksDialog } from "../components/SelectLinksDialog";
@@ -21,9 +23,9 @@ import type { DownloadView, State } from "../types";
 const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   id: "1", url: "http://h/file.zip", fileName: "file.zip", dir: "C:/d", category: "compressed", size: 1000, downloaded: 640, speed: 100, etaSecs: 4,
   state: "downloading", error: null, waitReason: null, attempt: 0, retryAt: null, verifyProgress: null, connectionsActive: 8, resumable: true,
-  speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, ...o,
+  speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, kind: "http", stage: null, thumbnail: null, live: false, ...o,
 });
-const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false };
+const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true };
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 afterEach(cleanup);
@@ -90,7 +92,7 @@ describe("row", () => {
 
 describe("add dialog", () => {
   it("shows probe result and enables download", async () => {
-    vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 5 * 1024 * 1024, ranges: true, suggestedName: "a 1.iso", baseName: "a.iso" });
+    vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 5 * 1024 * 1024, ranges: true, suggestedName: "a 1.iso", baseName: "a.iso", mime: null });
     useDownloads.setState({ settings: SETTINGS, items: {} });
     render(<AddDialog initialUrl="http://h/a.iso" onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText(/Resumable/)).toBeTruthy());
@@ -105,7 +107,7 @@ describe("add dialog", () => {
     expect(screen.getByText("Try anyway")).toBeTruthy();
   });
   it("warns when the server can't resume", async () => {
-    vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 10, ranges: false, suggestedName: "a.bin", baseName: "a.bin" });
+    vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 10, ranges: false, suggestedName: "a.bin", baseName: "a.bin", mime: null });
     render(<AddDialog initialUrl="http://h/a.bin" onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText(/Not resumable · 1 connection/)).toBeTruthy());
   });
@@ -185,5 +187,106 @@ describe("v0.3 screens", () => {
     fireEvent.click(screen.getByText("Download 2 files"));
     await waitFor(() => expect(api.addDownload).toHaveBeenCalledTimes(2));
     expect(vi.mocked(api.addDownload).mock.calls[0][0]).toMatchObject({ url: "http://h/a.zip", start: true, source: "chrome", headers: [["Cookie", "s=1"], ["Referer", "http://h/"], ["User-Agent", "UA"]] });
+  });
+});
+
+const MEDIA = { kind: "media" as const, id: "x", title: "Clip", uploader: "Me", duration: 93, thumbnail: null, live: false, formats: [{ id: "137", ext: "mp4", height: 1080, fps: null, vcodec: "avc1", acodec: null, tbr: null, size: 5e6, note: "" }], heights: [1080, 720], hasAudio: true, subtitles: ["en"], url: "http://site/watch?v=1", drm: false, playlistUrl: null };
+
+describe("v0.4 screens", () => {
+  const init = { url: "http://site/watch?v=1", headers: [["Cookie", "a=1"]] as [string, string][], source: "chrome" };
+  it("media dialog offers the qualities the video has and starts the download", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.mediaResolve).mockResolvedValue(MEDIA);
+    vi.mocked(api.mediaAdd).mockResolvedValue("id");
+    const onClose = vi.fn();
+    render(<MediaDialog init={init} onClose={onClose} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Clip")).toBeTruthy());
+    expect(screen.getByText(/Best quality \(1080p\)/)).toBeTruthy();
+    expect(screen.getByText("720p")).toBeTruthy();
+    expect(screen.queryByText("1080p")).toBeNull(); // best is already 1080p
+    expect(screen.getByText("Audio only (MP3)")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("720p"));
+    fireEvent.click(screen.getByLabelText(/Include subtitles/));
+    fireEvent.click(screen.getByText("Download"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const [url, spec, o] = vi.mocked(api.mediaAdd).mock.calls[0];
+    expect(url).toBe("http://site/watch?v=1");
+    expect(spec).toMatchObject({ preset: "p720", subs: true, container: "mp4", title: "Clip" });
+    expect(o).toMatchObject({ source: "chrome", headers: [["Cookie", "a=1"]] });
+  });
+
+  it("drops the browser's cookies when that setting is off", async () => {
+    useDownloads.setState({ settings: { ...SETTINGS, mediaCookies: false }, items: {} });
+    vi.mocked(api.mediaResolve).mockResolvedValue(MEDIA);
+    render(<MediaDialog init={init} onClose={() => {}} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Clip")).toBeTruthy());
+    expect(vi.mocked(api.mediaResolve).mock.calls.at(-1)![1]).toEqual([]);
+  });
+
+  it("shows a lock for protected videos and no download button", async () => {
+    vi.mocked(api.mediaResolve).mockResolvedValue({ kind: "protected" });
+    render(<MediaDialog init={init} onClose={() => {}} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId("protected")).toBeTruthy());
+    expect(screen.queryByText("Download")).toBeNull();
+  });
+
+  it("asks for the one-time setup when yt-dlp is missing", async () => {
+    vi.mocked(api.mediaResolve).mockResolvedValue({ kind: "toolsMissing", tool: "yt-dlp" });
+    vi.mocked(api.toolsStatus).mockResolvedValue([{ tool: "yt-dlp", installed: false, managed: false, version: null, path: null, downloadable: true }]);
+    render(<MediaDialog init={init} onClose={() => {}} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("One-time setup")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Install")).toBeTruthy());
+  });
+
+  it("hands a plain file back to the add dialog", async () => {
+    vi.mocked(api.mediaResolve).mockResolvedValue({ kind: "direct" });
+    const onDirect = vi.fn();
+    render(<MediaDialog init={init} onClose={() => {}} onDirect={onDirect} />);
+    await waitFor(() => expect(onDirect).toHaveBeenCalledWith("http://site/watch?v=1"));
+  });
+
+  it("lists a stream's qualities and records a live one", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.mediaResolve).mockResolvedValue({ kind: "stream", format: "hls", heights: [720, 360], hasAudioOnly: false, live: true, duration: null });
+    vi.mocked(api.streamAdd).mockResolvedValue("id");
+    const onClose = vi.fn();
+    render(<MediaDialog init={{ url: "http://cdn/live.m3u8" }} onClose={onClose} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Record live")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("360p"));
+    fireEvent.click(screen.getByText("Record live"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(vi.mocked(api.streamAdd).mock.calls[0][1]).toMatchObject({ height: 360, audioOnly: false });
+  });
+
+  it("downloads the ticked playlist entries", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.mediaResolve).mockResolvedValue({ kind: "playlist", title: "Mix", url: "http://s/list", entries: [{ id: "a", url: "http://s/a", title: "One", duration: 10 }, { id: "b", url: "http://s/b", title: "Two", duration: null }] });
+    vi.mocked(api.mediaAddPlaylist).mockResolvedValue(["1", "2"]);
+    render(<MediaDialog init={{ url: "http://s/list" }} onClose={() => {}} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Download 2 videos")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText(/^One/));
+    fireEvent.click(screen.getByText("Download 1 videos"));
+    await waitFor(() => expect(api.mediaAddPlaylist).toHaveBeenCalled());
+    expect(vi.mocked(api.mediaAddPlaylist).mock.calls[0][0]).toEqual([["http://s/b", "Two"]]);
+  });
+
+  it("rows show the merge stage and a stop button for live recordings", () => {
+    const noop = () => {};
+    const a = render(<DownloadRow item={view({ kind: "media", stage: "Merging video and audio..." })} selected={false} onSelect={noop} onOpen={noop} onMenu={noop} onRetry={noop} />);
+    expect(a.container.textContent).toContain("Merging video and audio");
+    a.unmount();
+    const b = render(<DownloadRow item={view({ kind: "stream", live: true, size: null })} selected={false} onSelect={noop} onOpen={noop} onMenu={noop} onRetry={noop} />);
+    expect(b.container.textContent).toContain("Recording");
+    fireEvent.click(screen.getByText("Stop recording"));
+    expect(api.stopRecording).toHaveBeenCalledWith("1");
+  });
+
+  it("store keeps the growing size estimate and stage from progress events", () => {
+    const s = useDownloads.getState();
+    act(() => {
+      s.onAdded(view({ id: "m", kind: "media", size: null, state: "downloading", downloaded: 0 }));
+      s.onProgress([{ id: "m", downloaded: 100, size: 900, stage: "Merging", speed: 5, etaSecs: 3, connectionsActive: 0 }]);
+    });
+    expect(useDownloads.getState().items["m"]).toMatchObject({ size: 900, stage: "Merging", downloaded: 100 });
   });
 });

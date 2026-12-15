@@ -94,7 +94,11 @@ export const useDownloads = create<S>((set, get) => ({
   onProgress: (batch) =>
     set((s) => {
       const items = { ...s.items };
-      for (const p of batch) if (items[p.id]) items[p.id] = { ...items[p.id], ...p };
+      for (const p of batch) {
+        if (!items[p.id]) continue;
+        const { stage, size, ...rest } = p;
+        items[p.id] = { ...items[p.id], ...rest, ...(size != null ? { size } : {}), stage: stage ?? null };
+      }
       return { items };
     }),
 

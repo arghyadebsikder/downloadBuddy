@@ -22,6 +22,8 @@ export interface Settings {
   minSizeBytes: number;
   excludedSites: string[];
   capturePrivate: boolean;
+  /** Show a Download button on videos. */
+  showOverlay: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   minSizeBytes: 1_048_576,
   excludedSites: [],
   capturePrivate: false,
+  showOverlay: true,
 };
 
 export interface Reply {
@@ -55,6 +58,12 @@ export interface Status {
 }
 
 export type Connection = "connecting" | "connected" | "app-not-running" | "not-installed" | "version-mismatch";
+
+export interface VideosState {
+  pageUrl: string;
+  title: string;
+  streams: { url: string; kind: "hls" | "dash" }[];
+}
 
 export interface PopupState {
   connection: Connection;

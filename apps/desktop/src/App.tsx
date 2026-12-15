@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, listenAll } from "./api";
 import { AddDialog } from "./components/AddDialog";
+import { MediaDialog } from "./components/MediaDialog";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { DownloadList } from "./components/DownloadList";
 import { RefreshDialog } from "./components/RefreshDialog";
@@ -10,11 +11,11 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { Toolbar } from "./components/Toolbar";
 import { Button, Dialog, Toasts } from "./components/ui";
-import { browserName, initFromRequest, type AddInit } from "./browsers";
+import { browserName, initFromRequest, mediaFromRequest, type AddInit } from "./browsers";
 import { isLink } from "./format";
 import { msg } from "./messages";
 import { useDownloads } from "./store";
-import type { AddBatch } from "./types";
+import type { AddBatch, MediaInit } from "./types";
 
 let listening = false; // register the Tauri listeners once, even under StrictMode
 
@@ -23,6 +24,7 @@ export default function App() {
   const [adding, setAddingRaw] = useState<AddInit | null>(null);
   const setAdding = (url: string) => setAddingRaw({ url });
   const [links, setLinks] = useState<AddBatch | null>(null);
+  const [media, setMedia] = useState<MediaInit | null>(null);
   const [settings, setSettings] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const [refreshing, setRefreshing] = useState<string | null>(null);
@@ -41,6 +43,7 @@ export default function App() {
       trayHint: () => s.toast("info", msg.trayHint),
       openAdd: (r) => setAddingRaw(initFromRequest(r)),
       selectLinks: (b) => setLinks(b),
+      openMedia: (r) => setMedia(mediaFromRequest(r)),
       captured: (e) =>
         e.refreshed
           ? s.toast("success", `Continuing ${e.fileName} with the new link.`)
@@ -102,7 +105,8 @@ export default function App() {
       </div>
       <StatusBar />
       {refreshing && <RefreshDialog id={refreshing} onClose={() => setRefreshing(null)} />}
-      {adding != null && <AddDialog initialUrl={adding.url} init={adding} onClose={() => setAddingRaw(null)} />}
+      {adding != null && <AddDialog initialUrl={adding.url} init={adding} onClose={() => setAddingRaw(null)} onVideo={(m) => { setAddingRaw(null); setMedia(m); }} />}
+      {media && <MediaDialog init={media} onClose={() => setMedia(null)} onDirect={(url) => { setMedia(null); setAddingRaw({ ...media, url }); }} />}
       {links && <SelectLinksDialog batch={links} onClose={() => setLinks(null)} />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
       {removing && doomed.length > 0 && (

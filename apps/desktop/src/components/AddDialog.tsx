@@ -6,12 +6,12 @@ import { isLink } from "../format";
 import { formatSize } from "../format";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
-import type { ProbeInfo } from "../types";
+import type { MediaInit, ProbeInfo } from "../types";
 import { Button, Dialog } from "./ui";
 
 type Check = { s: "idle" } | { s: "checking" } | { s: "ok"; info: ProbeInfo } | { s: "bad"; message: string };
 
-export function AddDialog({ initialUrl, init, onClose }: { initialUrl: string; init?: AddInit; onClose(): void }) {
+export function AddDialog({ initialUrl, init, onClose, onVideo }: { initialUrl: string; init?: AddInit; onClose(): void; onVideo?(init: MediaInit): void }) {
   const settings = useDownloads((s) => s.settings);
   const [url, setUrl] = useState(initialUrl);
   const [name, setName] = useState(init?.fileName ?? "");
@@ -98,6 +98,10 @@ export function AddDialog({ initialUrl, init, onClose }: { initialUrl: string; i
       </div>
       {dup && dupAsked && <div className="info warn"><AlertTriangle size={16} />{msg.duplicate(dup.state)}</div>}
       {check.s === "checking" && <div className="info wait"><Loader2 size={16} className="spin" />{msg.checking}</div>}
+      {info && /html|xml/i.test(info.mime ?? "") && !/mpegurl|dash/i.test(info.mime ?? "") && onVideo && (
+        <div className="info warn"><AlertTriangle size={16} />This is a web page, not a file.
+          <Button onClick={() => onVideo({ url: url.trim(), headers: init?.headers, source: init?.source })}>Find the video on this page</Button></div>
+      )}
       {info && info.ranges && <div className="info ok"><CheckCircle2 size={16} />{info.size != null ? `${formatSize(info.size)} · ` : ""}✓ Resumable · {conns} connections</div>}
       {info && !info.ranges && <div className="info warn"><AlertTriangle size={16} />{info.size != null ? `${formatSize(info.size)} · ` : ""}{msg.notResumable}</div>}
       {check.s === "bad" && <div className="info bad"><XCircle size={16} />{check.message}</div>}

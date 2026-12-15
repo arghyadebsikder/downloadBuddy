@@ -30,11 +30,17 @@ export interface DownloadView {
   createdAt: number;
   completedAt: number | null;
   source: string | null;
+  kind: "http" | "stream" | "media";
+  stage: string | null;
+  thumbnail: string | null;
+  live: boolean;
 }
 
 export interface ProgressItem {
   id: string;
   downloaded: number;
+  size?: number;
+  stage?: string;
   speed: number;
   etaSecs: number | null;
   connectionsActive: number;
@@ -73,6 +79,7 @@ export interface ProbeInfo {
   ranges: boolean;
   suggestedName: string;
   baseName: string;
+  mime: string | null;
 }
 
 export interface Settings {
@@ -96,6 +103,106 @@ export interface Settings {
   captureMinSize: number;
   captureExcludedSites: string[];
   capturePrivate: boolean;
+  mediaQuality: Preset;
+  mediaContainer: "mp4" | "mkv" | "webm";
+  mediaSubs: boolean;
+  mediaCookies: boolean;
+  ytdlpAutoUpdate: boolean;
+}
+
+export type Preset = "best" | "p1080" | "p720" | "p480" | "audioMp3" | "audioM4a";
+
+export interface FormatInfo {
+  id: string;
+  ext: string;
+  height: number | null;
+  fps: number | null;
+  vcodec: string | null;
+  acodec: string | null;
+  tbr: number | null;
+  size: number | null;
+  note: string;
+}
+
+export interface MediaInfo {
+  id: string;
+  title: string;
+  uploader: string | null;
+  duration: number | null;
+  thumbnail: string | null;
+  live: boolean;
+  formats: FormatInfo[];
+  heights: number[];
+  hasAudio: boolean;
+  subtitles: string[];
+  url: string;
+  drm: boolean;
+  playlistUrl: string | null;
+}
+
+export interface PlaylistEntry {
+  id: string;
+  url: string;
+  title: string;
+  duration: number | null;
+}
+
+export interface PlaylistInfo {
+  title: string;
+  url: string;
+  entries: PlaylistEntry[];
+}
+
+export interface StreamInfo {
+  format: "hls" | "dash";
+  heights: number[];
+  hasAudioOnly: boolean;
+  live: boolean;
+  duration: number | null;
+}
+
+export type Resolution =
+  | { kind: "direct" }
+  | ({ kind: "stream" } & StreamInfo)
+  | ({ kind: "media" } & MediaInfo)
+  | ({ kind: "playlist" } & PlaylistInfo)
+  | { kind: "protected" }
+  | { kind: "unsupported" }
+  | { kind: "needsSignIn" }
+  | { kind: "toolsMissing"; tool: string };
+
+export interface MediaSpec {
+  preset: Preset;
+  formatId?: string | null;
+  container: string;
+  subs: boolean;
+  subLangs: string;
+  title?: string | null;
+  thumbnail?: string | null;
+  live: boolean;
+}
+
+export interface StreamSpec {
+  height?: number | null;
+  audioOnly: boolean;
+  title?: string | null;
+}
+
+export interface ToolStatus {
+  tool: "yt-dlp" | "ffmpeg" | "deno";
+  installed: boolean;
+  managed: boolean;
+  version: string | null;
+  path: string | null;
+  downloadable: boolean;
+}
+
+/** A video the browser extension (or the Add dialog) wants to download. */
+export interface MediaInit {
+  url: string;
+  title?: string;
+  headers?: [string, string][];
+  source?: string;
 }
 
 /** A download the browser extension asked us to add. */

@@ -1,4 +1,4 @@
-import type { RequestContext } from "./types";
+import type { MediaInit, RequestContext } from "./types";
 
 export const BROWSER_NAMES: Record<string, string> = { chrome: "Chrome", edge: "Edge", firefox: "Firefox", brave: "Brave", chromium: "Chromium" };
 export const browserName = (id: string | null | undefined) => (id && BROWSER_NAMES[id]) || "your browser";
@@ -44,3 +44,10 @@ export function nameOf(url: string): string {
 }
 
 export const kindOf = (url: string): LinkKind => BY_EXT.get(nameOf(url).split(".").pop()?.toLowerCase() ?? "") ?? "other";
+
+export const mediaFromRequest = (r: RequestContext): MediaInit => ({
+  url: r.url,
+  title: r.fileName || undefined,
+  headers: headersOf(r),
+  source: r.browser,
+});

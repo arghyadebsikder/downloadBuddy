@@ -31,6 +31,10 @@ function Options() {
         </label>
       </section>
       <section>
+        <h2>Videos</h2>
+        <label><input type="checkbox" checked={s.showOverlay} onChange={(e) => save({ showOverlay: e.target.checked })} /> Show a Download button on videos</label>
+      </section>
+      <section>
         <h2>File types</h2>
         <div className="chips">
           {[...TYPES, ...custom].map((e) => (

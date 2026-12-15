@@ -44,6 +44,10 @@ impl Hooks for UiHooks {
         show_main(&self.0);
         let _ = self.0.emit("buddy://select-links", batch);
     }
+    fn open_media(&self, req: RequestContext) {
+        show_main(&self.0);
+        let _ = self.0.emit("buddy://open-media", req);
+    }
     fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool) {
         let _ = self.0.emit(
             "buddy://captured",
@@ -128,6 +132,100 @@ async fn probe_url(
 #[tauri::command]
 async fn add_download(app: TState<'_, App>, req: AddRequest) -> R<String> {
     Ok(app.engine.add(req).await?.to_string())
+}
+
+// ---------- video sites ----------
+
+#[tauri::command]
+async fn media_resolve(
+    app: TState<'_, App>,
+    url: String,
+    headers: Option<Vec<(String, String)>>,
+    playlist: Option<bool>,
+) -> R<media::resolver::Resolution> {
+    Ok(app
+        .engine
+        .resolve(&url, &headers.unwrap_or_default(), playlist.unwrap_or(false))
+        .await?)
+}
+
+/// One video from a page, saved with yt-dlp.
+#[tauri::command]
+async fn media_add(
+    app: TState<'_, App>,
+    url: String,
+    spec: media::ytdlp::MediaSpec,
+    headers: Option<Vec<(String, String)>>,
+    dir: Option<String>,
+    source: Option<String>,
+) -> R<String> {
+    let req = media::resolver::media_request(&url, spec, dir.map(PathBuf::from), headers.unwrap_or_default(), source);
+    Ok(app.engine.add(req).await?.to_string())
+}
+
+/// Many videos (a playlist's chosen entries), each its own download.
+#[tauri::command]
+async fn media_add_playlist(
+    app: TState<'_, App>,
+    entries: Vec<(String, String)>,
+    spec: media::ytdlp::MediaSpec,
+    headers: Option<Vec<(String, String)>>,
+    dir: Option<String>,
+    source: Option<String>,
+) -> R<Vec<String>> {
+    let mut ids = vec![];
+    for (url, title) in entries {
+        let s = media::ytdlp::MediaSpec { title: Some(title), ..spec.clone() };
+        let req = media::resolver::media_request(&url, s, dir.clone().map(PathBuf::from), headers.clone().unwrap_or_default(), source.clone());
+        ids.push(app.engine.add(req).await?.to_string());
+    }
+    Ok(ids)
+}
+
+/// An HLS or DASH link.
+#[tauri::command]
+async fn stream_add(
+    app: TState<'_, App>,
+    url: String,
+    spec: stream::StreamSpec,
+    headers: Option<Vec<(String, String)>>,
+    dir: Option<String>,
+    source: Option<String>,
+) -> R<String> {
+    let req = media::resolver::stream_request(&url, spec, dir.map(PathBuf::from), headers.unwrap_or_default(), source);
+    Ok(app.engine.add(req).await?.to_string())
+}
+
+#[tauri::command]
+fn stop_recording(app: TState<'_, App>, id: DownloadId) -> R<()> {
+    Ok(app.engine.stop_recording(id)?)
+}
+
+#[tauri::command]
+async fn tools_status(app: TState<'_, App>) -> R<Vec<media::tools::ToolStatus>> {
+    Ok(app.engine.tools_status().await)
+}
+
+/// Downloads and verifies one helper program; progress arrives as `buddy://tools` events.
+#[tauri::command]
+async fn tools_install(handle: AppHandle, app: TState<'_, App>, tool: String) -> R<Vec<media::tools::ToolStatus>> {
+    let t = media::tools::Tool::parse(&tool).ok_or_else(|| err("E_TOOL", "Unknown tool."))?;
+    let h = handle.clone();
+    let name = tool.clone();
+    let last = std::sync::atomic::AtomicU64::new(0);
+    let result = app
+        .engine
+        .install_tool(t, &move |done, total| {
+            // at most ~10 events a second
+            let step = done / 100_000;
+            if last.swap(step, std::sync::atomic::Ordering::Relaxed) != step || Some(done) == total {
+                let _ = h.emit("buddy://tools", json!({ "tool": name, "done": done, "total": total }));
+            }
+        })
+        .await;
+    let _ = handle.emit("buddy://tools", json!({ "tool": tool, "finished": true, "error": result.as_ref().err().map(|e| e.message()) }));
+    result?;
+    Ok(app.engine.tools_status().await)
 }
 
 #[tauri::command]
@@ -444,6 +542,13 @@ pub fn run() {
                     Err(e) => eprintln!("browser integration unavailable: {e}"),
                 }
             });
+            // yt-dlp changes often: a copy we installed is refreshed once a week.
+            if app.state::<App>().cfg.lock().unwrap().ytdlp_auto_update {
+                let engine = app.state::<App>().engine.clone();
+                tauri::async_runtime::spawn(async move {
+                    engine.update_tools_if_due().await;
+                });
+            }
             // Started by the browser extension: stay in the tray until the user opens the window.
             if !std::env::args().any(|a| a == "--background") {
                 show_main(app.handle());
@@ -484,7 +589,14 @@ pub fn run() {
             open_file,
             show_in_folder,
             get_settings,
-            set_settings
+            set_settings,
+            media_resolve,
+            media_add,
+            media_add_playlist,
+            stream_add,
+            stop_recording,
+            tools_status,
+            tools_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running Download Buddy");

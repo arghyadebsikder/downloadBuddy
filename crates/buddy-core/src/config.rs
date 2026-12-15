@@ -25,6 +25,13 @@ pub struct Config {
     pub capture_min_size: u64,
     pub capture_excluded_sites: Vec<String>,
     pub capture_private: bool,
+    /// Video sites (v0.4): defaults of the Media dialog.
+    pub media_quality: crate::media::presets::Preset,
+    pub media_container: String, // mp4 | mkv | webm
+    pub media_subs: bool,
+    /// Give yt-dlp the browser's cookies for the page (for sites that need a sign-in).
+    pub media_cookies: bool,
+    pub ytdlp_auto_update: bool,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
@@ -61,6 +68,11 @@ impl Default for Config {
             capture_min_size: 1_048_576,
             capture_excluded_sites: vec![],
             capture_private: false,
+            media_quality: crate::media::presets::Preset::Best,
+            media_container: "mp4".into(),
+            media_subs: false,
+            media_cookies: true,
+            ytdlp_auto_update: true,
             data_dir: None,
         }
     }

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Settings } from "./types";
+import type { AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, MediaSpec, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus } from "./types";
 
 export const api = {
   probeUrl: (url: string, dir?: string, headers?: [string, string][]) => invoke<ProbeInfo>("probe_url", { url, dir, headers }),
@@ -21,6 +21,13 @@ export const api = {
   showInFolder: (id: string) => invoke<void>("show_in_folder", { id }),
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
+  mediaResolve: (url: string, headers?: [string, string][], playlist = false) => invoke<Resolution>("media_resolve", { url, headers, playlist }),
+  mediaAdd: (url: string, spec: MediaSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string>("media_add", { url, spec, ...o }),
+  mediaAddPlaylist: (entries: [string, string][], spec: MediaSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string[]>("media_add_playlist", { entries, spec, ...o }),
+  streamAdd: (url: string, spec: StreamSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string>("stream_add", { url, spec, ...o }),
+  stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
+  toolsStatus: () => invoke<ToolStatus[]>("tools_status"),
+  toolsInstall: (tool: string) => invoke<ToolStatus[]>("tools_install", { tool }),
   pickFolder: async (defaultPath?: string) => (await open({ directory: true, defaultPath })) as string | null,
 };
 
@@ -35,6 +42,7 @@ export interface Handlers {
   trayHint(): void;
   openAdd(r: RequestContext): void;
   selectLinks(b: AddBatch): void;
+  openMedia(r: RequestContext): void;
   captured(e: { id: string; fileName: string; browser: string; refreshed: boolean }): void;
 }
 
@@ -50,6 +58,7 @@ export async function listenAll(h: Handlers) {
     listen("buddy://tray-hint", () => h.trayHint()),
     listen<RequestContext>("buddy://open-add", (e) => h.openAdd(e.payload)),
     listen<AddBatch>("buddy://select-links", (e) => h.selectLinks(e.payload)),
+    listen<RequestContext>("buddy://open-media", (e) => h.openMedia(e.payload)),
     listen<{ id: string; fileName: string; browser: string; refreshed: boolean }>("buddy://captured", (e) => h.captured(e.payload)),
   ]);
 }
@@ -57,3 +66,13 @@ export async function listenAll(h: Handlers) {
 /** Commands reject with { code, message }; show the message. */
 export const errText = (e: unknown) =>
   typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+
+export interface ToolEvent {
+  tool: string;
+  done?: number;
+  total?: number | null;
+  finished?: boolean;
+  error?: string | null;
+}
+
+export const onToolProgress = (f: (e: ToolEvent) => void) => listen<ToolEvent>("buddy://tools", (e) => f(e.payload));

@@ -5,6 +5,7 @@ import { formatEta, formatSize, formatSpeed, formatWhen, percent, secondsUntil }
 import { browserName } from "../browsers";
 import { msg } from "../messages";
 import type { DownloadView } from "../types";
+import { api } from "../api";
 import { Button, ProgressBar, StatusBadge } from "./ui";
 
 const EXT: Record<string, typeof File> = {
@@ -58,7 +59,11 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
     : left != null ? `Retrying in ${left} s${v.attempt > 1 ? ` · try ${v.attempt}` : ""}` : "Waiting";
 
   let status: React.ReactNode;
-  if (v.state === "downloading") {
+  if (v.state === "downloading" && v.live) {
+    status = <span className="badge live" style={{ "--c": "var(--st-error)" } as React.CSSProperties}>● Recording {formatSize(v.downloaded)}</span>;
+  } else if (v.state === "downloading" && v.stage) {
+    status = <StatusBadge state="verifying" detail={v.stage} />;
+  } else if (v.state === "downloading") {
     const label = pct != null ? `${pct}%` : formatSize(v.downloaded);
     status = <StatusBadge state="downloading" detail={label} />;
   } else if (v.state === "verifying") {
@@ -76,7 +81,7 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
 
   return (
     <div className={clsx("row", selected && "selected", dropMark && "drop")} style={style} data-state={v.state} role="row" aria-selected={selected} draggable={draggable} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onClick={onSelect} onDoubleClick={onOpen} onContextMenu={onMenu}>
-      <span className="ficon"><FileIcon name={displayName(v)} /></span>
+      <span className="ficon">{v.thumbnail ? <img className="thumb" src={v.thumbnail} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} /> : <FileIcon name={displayName(v)} />}</span>
       <div className="name">
         <span className="t" title={displayName(v)}>{displayName(v)}{v.source && v.source !== "manual" && <span className="src" title={`Captured from ${browserName(v.source)}`}><Globe size={12} /></span>}</span>
         {(v.state === "failed" || v.state === "linkExpired" || (v.state === "waiting" && v.error)) && v.error ? <span className={v.state === "failed" ? "err" : "err warn"} title={v.error.message}>{v.error.message}</span> : bar}
@@ -85,7 +90,8 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
       <span title={v.state === "downloading" ? `${v.connectionsActive} connections` : undefined}>{status}</span>
       <span className="num">{v.state === "downloading" && v.speed > 0 ? formatSpeed(v.speed) : ""}</span>
       <span className="num muted">
-        {v.state === "downloading" ? formatEta(v.etaSecs)
+        {v.state === "downloading" && v.live ? <Button variant="secondary" onClick={(e) => { e.stopPropagation(); api.stopRecording(v.id); }}>Stop recording</Button>
+          : v.state === "downloading" ? formatEta(v.etaSecs)
           : v.state === "completed" ? formatWhen(v.completedAt)
           : v.state === "failed" ? <Button variant="secondary" onClick={(e) => { e.stopPropagation(); onRetry(); }}>Retry</Button>
           : v.state === "linkExpired" ? <Button variant="primary" onClick={(e) => { e.stopPropagation(); onRefresh?.(); }}>Refresh link</Button>

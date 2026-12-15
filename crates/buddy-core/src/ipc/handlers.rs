@@ -15,6 +15,8 @@ pub trait Hooks: Send + Sync {
     fn open_add(&self, req: RequestContext);
     fn select_links(&self, batch: AddBatch);
     fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool);
+    /// "Download this video": `url` is the page or the stream link, `file_name` the page title.
+    fn open_media(&self, _req: RequestContext) {}
 }
 
 pub struct Ctx {
@@ -177,6 +179,35 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
             }
             ctx.hooks.select_links(b);
             ok(&id, json!({}))
+        }
+        "media_grab" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed video request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            ctx.hooks.open_media(rc);
+            ok(&id, json!({}))
+        }
+        "media_check" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed video request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            let h = headers_of(rc.cookies.as_deref(), rc.referrer.as_deref(), &rc.user_agent);
+            let r = tokio::time::timeout(
+                std::time::Duration::from_secs(25),
+                ctx.engine.resolve(&rc.url, &h, false),
+            )
+            .await;
+            match r {
+                Ok(Ok(res)) => ok(&id, serde_json::to_value(res).unwrap_or(Value::Null)),
+                Ok(Err(e)) => err(&id, &e.code(), &e.message()),
+                Err(_) => err(&id, "E_NET_TIMEOUT", "Checking the page took too long."),
+            }
         }
         "get_status" => ok(&id, status(ctx).await),
         "open_app" => {
