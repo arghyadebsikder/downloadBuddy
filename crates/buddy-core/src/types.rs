@@ -293,6 +293,10 @@ pub enum Event {
     Network {
         online: bool,
     },
+    /// Everything a schedule started has finished and the rule asks for something to happen.
+    QueueFinished {
+        action: crate::schedule::FinishAction,
+    },
     Notice {
         id: DownloadId,
         message: String,

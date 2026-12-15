@@ -15,6 +15,7 @@ pub mod persist;
 pub mod progress;
 pub mod registrar;
 pub mod retry;
+pub mod schedule;
 pub mod store;
 pub mod stream;
 pub mod torrent;
@@ -246,6 +247,11 @@ impl EngineHandle {
             playlist,
         )
         .await
+    }
+
+    /// Starts or stops the queue the way a schedule rule does.
+    pub fn run_schedule(&self, action: schedule::Action) -> error::Result<()> {
+        self.send(Command::Schedule(action))
     }
 
     /// Lists the files of a magnet link or .torrent file, for the file picker.

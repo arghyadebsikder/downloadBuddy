@@ -36,6 +36,8 @@ pub struct Config {
     pub torrent_ratio: f32,
     /// Find torrent peers without a tracker.
     pub torrent_dht: bool,
+    /// Timed rules for the queue.
+    pub schedules: Vec<crate::schedule::Schedule>,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
@@ -79,6 +81,7 @@ impl Default for Config {
             ytdlp_auto_update: true,
             torrent_ratio: 1.0,
             torrent_dht: true,
+            schedules: vec![],
             data_dir: None,
         }
     }
@@ -116,6 +119,10 @@ impl Config {
         }
         if !(0.0..=100.0).contains(&self.torrent_ratio) {
             return Err("The torrent upload ratio must be between 0 and 100.".into());
+        }
+        let time = |t: &str| crate::schedule::parse_time(t).is_some();
+        if self.schedules.iter().any(|r| !time(&r.start) || r.stop.as_deref().is_some_and(|s| !time(s))) {
+            return Err("Schedule times must look like 01:00.".into());
         }
         std::fs::create_dir_all(&self.download_dir)
             .map_err(|_| "The download folder can't be created.".to_string())?;

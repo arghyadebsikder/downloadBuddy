@@ -296,7 +296,11 @@ async fn assemble(job: &StreamJob, work: &Path, tracks: &[(&str, Track)]) -> Res
 }
 
 async fn finish_file(job: &StreamJob, part: &Path, name: String) -> Result<Done> {
-    let final_path = naming::unique_path(&job.dir, &name);
+    // Not unique_path straight away: it would count our own part file as taking the name.
+    let mut final_path = job.dir.join(&name);
+    if final_path.exists() {
+        final_path = naming::unique_path(&job.dir, &name);
+    }
     let file_name = final_path
         .file_name()
         .unwrap()

@@ -7,6 +7,7 @@ use crate::limiter::Limiter;
 use crate::media::ytdlp::{MediaJob, MediaSpec, Tools};
 use crate::progress::{eta, SpeedMeter};
 use crate::retry::{classify, next_delay, ErrorClass};
+use crate::schedule::{self, Action, FinishAction};
 use crate::store::Store;
 use crate::stream::{self, Progress, StreamJob, StreamSpec};
 use crate::torrent::{self, TorrentJob, TorrentSpec, Torrents};
@@ -54,6 +55,7 @@ pub enum Command {
     /// Ends a live recording and keeps what was saved.
     StopRecording(DownloadId),
     SetConfig(Config),
+    Schedule(Action),
     List(oneshot::Sender<Vec<DownloadView>>),
     Details(DownloadId, oneshot::Sender<Option<DownloadDetails>>),
     Shutdown(oneshot::Sender<()>),
@@ -94,6 +96,9 @@ pub struct Manager {
     net_running: Arc<AtomicBool>,
     online: bool,
     closing: bool,
+    schedule_checked: chrono::NaiveDateTime,
+    /// What to do when everything a schedule started is done.
+    on_finish: FinishAction,
 }
 
 impl Manager {
@@ -120,6 +125,8 @@ impl Manager {
             net_running: Default::default(),
             online: true,
             closing: false,
+            schedule_checked: chrono::Local::now().naive_local(),
+            on_finish: FinishAction::Nothing,
         };
         m.load();
         m.schedule();
@@ -216,6 +223,7 @@ impl Manager {
             Command::Details(id, r) => {
                 let _ = r.send(self.entries.get(&id).map(|e| self.details(e)));
             }
+            Command::Schedule(a) => self.on_schedule(a),
             Command::Shutdown(_) => {}
         }
     }
@@ -1109,7 +1117,49 @@ impl Manager {
     }
 
     /// Every 500 ms: one progress batch for all downloading items, retries that are due, keep-awake.
+    fn on_schedule(&mut self, action: Action) {
+        let ids: Vec<_> = self.order.clone();
+        match action {
+            Action::Start(then) => {
+                for id in ids {
+                    if self.entries[&id].rec.state == State::Paused {
+                        self.on_resume(id);
+                    }
+                }
+                // Never sleep or shut down when there was nothing to do.
+                self.on_finish = if self.busy() { then } else { FinishAction::Nothing };
+            }
+            Action::Stop => {
+                self.on_finish = FinishAction::Nothing;
+                for id in ids {
+                    self.on_pause(id);
+                }
+            }
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.entries.values().any(|e| {
+            matches!(e.rec.state, State::Queued | State::Probing | State::Downloading | State::Verifying | State::Waiting)
+        })
+    }
+
+    fn check_schedules(&mut self) {
+        let now = chrono::Local::now().naive_local();
+        if now.signed_duration_since(self.schedule_checked).num_seconds().abs() >= 5 {
+            for a in schedule::due(&self.cfg.schedules, self.schedule_checked, now) {
+                self.on_schedule(a);
+            }
+            self.schedule_checked = now;
+        }
+        if self.on_finish != FinishAction::Nothing && !self.busy() {
+            let action = std::mem::take(&mut self.on_finish);
+            let _ = self.evt.send(Event::QueueFinished { action });
+        }
+    }
+
     fn tick(&mut self) {
+        self.check_schedules();
         let now = Instant::now();
         let secs = now_secs();
         let due: Vec<_> = self

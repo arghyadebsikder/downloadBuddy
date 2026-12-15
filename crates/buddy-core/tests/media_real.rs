@@ -42,6 +42,9 @@ async fn run(mut req: AddRequest, name: Option<&str>) -> (DownloadView, String, 
     .await
     .expect("timed out");
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
+    if let Some(n) = name {
+        assert_eq!(v.file_name, n);
+    }
     let file = v.dir.join(&v.file_name);
     let out = std::process::Command::new(data.join("tools").join("ffmpeg"))
         .arg("-hide_banner")

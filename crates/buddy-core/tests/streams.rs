@@ -86,6 +86,7 @@ async fn hls_vod_downloads_in_order() {
     let (v, data, dir) = grab(format!("{s}/hls/vod/master.m3u8"), "out.ts", spec720()).await;
     assert_eq!(v.state, State::Completed, "{:?}", v.error);
     assert_eq!(data, concat(segs(720, SEGMENTS)));
+    assert_eq!(v.file_name, "out.ts", "saved under the name that was asked for");
     assert!(
         !dir.path().join("out.ts.buddyparts").exists(),
         "work folder is cleaned up"
@@ -385,12 +386,15 @@ async fn removing_a_stream_download_cleans_up() {
     let id = h.add(req).await.unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
     h.remove(vec![id], true).unwrap();
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    assert_eq!(
-        std::fs::read_dir(dir.path()).unwrap().count(),
-        0,
-        "nothing left behind"
-    );
+    // Cleanup retries while a segment write still holds the folder, so wait for it.
+    let left = || std::fs::read_dir(dir.path()).unwrap().flatten().map(|f| f.file_name()).collect::<Vec<_>>();
+    for _ in 0..50 {
+        if left().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("left behind: {:?}", left());
 }
 
 // ---------- tools manager (against the test server, never the internet) ----------
