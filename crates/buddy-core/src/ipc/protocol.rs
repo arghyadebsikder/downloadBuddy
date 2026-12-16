@@ -20,6 +20,10 @@ pub struct RequestContext {
     pub user_agent: String,
     pub incognito: bool,
     pub browser: String,
+    /// "Download later": add it paused. None means start now.
+    pub start: Option<bool>,
+    /// The person already said yes in the browser's own dialog: don't ask again in the app.
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

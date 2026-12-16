@@ -109,6 +109,7 @@ export interface Settings {
   connectTimeoutS: number;
   readTimeoutS: number;
   speedLimit: number | null;
+  settingsVersion: number;
   categoryFolders: boolean;
   askBeforeCaptured: boolean;
   captureExtensions: string[];

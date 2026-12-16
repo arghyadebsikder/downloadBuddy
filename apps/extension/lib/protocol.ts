@@ -32,6 +32,12 @@ export interface Settings {
   captureMagnets: boolean;
   /** Show a Download button on videos. */
   showOverlay: boolean;
+  /** Show a download window (like IDM's) before each download starts. Off: start at once. */
+  askBeforeDownload: boolean;
+  /** Videos: skip the window and download at the recommended resolution. */
+  videoAuto: boolean;
+  /** The recommended resolution (picture height; 0 = the best the video has). */
+  videoQuality: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -43,6 +49,9 @@ export const DEFAULT_SETTINGS: Settings = {
   capturePrivate: false,
   captureMagnets: true,
   showOverlay: true,
+  askBeforeDownload: true,
+  videoAuto: false,
+  videoQuality: 1080,
 };
 
 export interface Reply {
@@ -88,6 +97,26 @@ export interface VideosState {
   pageUrl: string;
   title: string;
   streams: { url: string; kind: "hls" | "dash" }[];
+}
+
+/** What the download window shows and what the person chose in it. */
+export interface DialogData {
+  id: string;
+  kind: "file" | "video";
+  url: string;
+  state: "checking" | "ready" | "error";
+  message?: string;
+  file?: { fileName: string; size: number | null; resumable: boolean; folder: string; mime?: string | null };
+  video?: { title: string; thumbnail?: string | null; live: boolean; qualities: { preset: string; height: number | null; size: number | null }[]; pick: string };
+  recommended: number;
+}
+
+export interface DialogDecision {
+  action: "start" | "later" | "cancel" | "browser" | "app";
+  fileName?: string;
+  preset?: string;
+  /** "Don't show this window again": start downloads at once from now on. */
+  autoNext?: boolean;
 }
 
 export interface PopupState {

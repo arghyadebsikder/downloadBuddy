@@ -17,6 +17,7 @@ async fn server() -> String {
 fn cfg(dir: &std::path::Path) -> Config {
     Config {
         download_dir: dir.into(),
+        category_folders: false,
         min_segment: 256 * 1024,
         ..Default::default()
     }

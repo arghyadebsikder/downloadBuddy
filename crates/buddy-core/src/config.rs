@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
+    /// Which generation of defaults this file was written by (see `Config::load`).
+    #[serde(default = "no_version")]
+    pub settings_version: u32,
     pub download_dir: PathBuf,
     pub max_connections: u8, // 1..=16
     pub max_active: u8,      // 1..=10
@@ -64,9 +67,19 @@ pub fn default_capture_extensions() -> Vec<String> {
         .collect()
 }
 
+/// A settings file without the field was written before it existed.
+fn no_version() -> u32 {
+    0
+}
+
+/// Bumped when a default changes in a way existing installs should pick up too.
+/// 2: downloads are sorted into Video / Music / Documents... folders, and the app runs in the tray.
+pub const SETTINGS_VERSION: u32 = 2;
+
 impl Default for Config {
     fn default() -> Self {
         Self {
+            settings_version: SETTINGS_VERSION,
             download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from(".")),
             max_connections: 8,
             max_active: 3,
@@ -81,7 +94,7 @@ impl Default for Config {
             connect_timeout_s: 30,
             read_timeout_s: 60,
             speed_limit: None,
-            category_folders: false,
+            category_folders: true,
             ask_before_captured: false,
             capture_extensions: default_capture_extensions(),
             capture_min_size: 1_048_576,
@@ -96,7 +109,7 @@ impl Default for Config {
             torrent_seed_minutes: 60,
             torrent_dht: true,
             schedules: vec![],
-            start_with_system: false,
+            start_with_system: true,
             data_dir: None,
             ffmpeg_path: None,
             ffmpeg_env: vec![],
@@ -108,10 +121,19 @@ impl Default for Config {
 impl Config {
     pub fn load(path: &Path) -> Self {
         // Editors on Windows like to add a byte-order mark; JSON parsers don't.
-        std::fs::read_to_string(path)
+        let mut c: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // Settings saved by an older version stored the old defaults explicitly, so a new
+        // default would never reach them: switch those on once, and leave later choices alone.
+        if c.settings_version < 2 {
+            c.category_folders = true;
+            c.close_to_tray = true;
+            c.start_with_system = true;
+        }
+        c.settings_version = SETTINGS_VERSION;
+        c
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -166,6 +188,31 @@ mod tests {
         let p = d.path().join("settings.json");
         std::fs::write(&p, "\u{feff}{\"maxActive\": 5}").unwrap();
         assert_eq!(Config::load(&p).max_active, 5);
+    }
+
+    #[test]
+    fn old_settings_get_the_new_defaults_once() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.json");
+        std::fs::write(
+            &p,
+            "{\"categoryFolders\": false, \"closeToTray\": false, \"startWithSystem\": false, \"maxActive\": 5}",
+        )
+        .unwrap();
+        let c = Config::load(&p);
+        assert!(c.category_folders && c.close_to_tray && c.start_with_system);
+        assert_eq!(c.max_active, 5);
+        // Saved again by this version: a later choice to turn it off is kept.
+        let mut c = c;
+        c.category_folders = false;
+        c.save(&p).unwrap();
+        assert!(!Config::load(&p).category_folders);
+    }
+
+    #[test]
+    fn new_installs_sort_into_folders() {
+        let c = Config::default();
+        assert!(c.category_folders && c.close_to_tray && c.start_with_system);
     }
 
     #[test]

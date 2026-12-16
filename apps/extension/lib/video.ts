@@ -1,6 +1,9 @@
 import { browser } from "wxt/browser";
 import { contextFor } from "./capture";
+import { canShowDialog, openDialog } from "./dialog";
+import { pickQuality, pickVideoUrl, qualityName, type Quality } from "./pick";
 import type { App } from "./protocol";
+import { getSettings, saveSettings } from "./settings";
 import { addSniffed, bestStream, classify, type Sniffed } from "./sniff";
 
 const key = (tabId: number) => `sniff:${tabId}`;
@@ -48,21 +51,74 @@ export function watchStreams() {
   browser.tabs.onRemoved.addListener((tabId) => void forget(tabId));
 }
 
-/**
- * "Download this video" from a page. Sites yt-dlp knows go by their page link; for other pages the
- * stream the page loaded is used.
- */
-export async function grabVideo(native: App, browserId: string, tab: { id?: number; url?: string; title?: string; incognito?: boolean }, streamUrl?: string) {
+export interface Grabbed {
+  ok: boolean;
+  /** What the page button shows, like "Downloading 1080p". */
+  label?: string;
+}
+
+type Tab = { id?: number; url?: string; title?: string; incognito?: boolean };
+
+/** The app's own video dialog (it says what is wrong when the page can't be downloaded). */
+async function inAppDialog(native: App, browserId: string, tab: Tab, url: string, found?: Sniffed): Promise<Grabbed> {
   const pageUrl = tab.url ?? "";
   const base = { referrer: pageUrl, fileName: tab.title?.slice(0, 150), incognito: tab.incognito, browserId };
-  let url = streamUrl ?? pageUrl;
-  if (!streamUrl && tab.id != null) {
-    const found = bestStream(await sniffedFor(tab.id));
-    if (found) {
-      const check = await native.request("media_check", await contextFor(pageUrl, base), 30_000);
-      const kind = check.ok ? check.payload?.kind : "unsupported";
-      if (kind !== "media" && kind !== "playlist") url = found.url;
-    }
+  let target = url;
+  if (found) {
+    const check = await native.request("media_check", await contextFor(pageUrl, base), 30_000);
+    const kind = check.ok ? check.payload?.kind : "unsupported";
+    if (kind !== "media" && kind !== "playlist") target = found.url;
   }
-  return native.request("media_grab", await contextFor(url, { ...base, referrer: url === pageUrl ? undefined : pageUrl }), 15_000);
+  const r = await native.request("media_grab", await contextFor(target, { ...base, referrer: target === pageUrl ? undefined : pageUrl }), 15_000);
+  return { ok: r.ok };
+}
+
+/**
+ * "Download this video" from a page. Sites yt-dlp knows go by their page link (on a feed, the link
+ * of the post around the video). Then either a window offers the qualities (like IDM), or, with
+ * "download videos automatically", the recommended resolution (else the closest one) starts at once.
+ */
+export async function grabVideo(native: App, browserId: string, tab: Tab, streamUrl?: string, hrefs: string[] = []): Promise<Grabbed> {
+  const pageUrl = tab.url ?? "";
+  const found = !streamUrl && tab.id != null ? bestStream(await sniffedFor(tab.id)) : undefined;
+  // A stream the page loaded, picked by hand: the app's dialog handles those.
+  if (streamUrl) return inAppDialog(native, browserId, tab, streamUrl);
+
+  const s = await getSettings();
+  const url = pickVideoUrl(pageUrl, hrefs);
+  const ctx = await contextFor(url, { referrer: url === pageUrl ? undefined : pageUrl, fileName: tab.title?.slice(0, 150), incognito: tab.incognito, browserId });
+  const useWindow = s.askBeforeDownload && !s.videoAuto && canShowDialog();
+  const h = useWindow ? openDialog({ kind: "video", url, state: "checking", recommended: s.videoQuality }) : null;
+
+  const check = await native.request("media_check", ctx, 30_000);
+  const info = check.ok && check.payload?.kind === "media" ? check.payload : null;
+  if (!info) {
+    // A playlist, a stream, a page that needs a sign-in...: the app explains and offers what fits.
+    h?.finish({ action: "cancel" });
+    return inAppDialog(native, browserId, tab, url, found);
+  }
+  const qualities: Quality[] = info.qualities?.length ? info.qualities : [{ preset: "best", height: info.heights?.[0] ?? null, size: null }];
+  const pick = pickQuality(qualities, s.videoQuality);
+  const add = async (preset: string, start: boolean) => {
+    const r = await native.request("media_add", { ...ctx, title: info.title, thumbnail: info.thumbnail, live: info.live, preset, start }, 15_000);
+    return r.ok;
+  };
+  const labelOf = (preset: string) => {
+    const q = qualities.find((x) => x.preset === preset);
+    return q ? qualityName(q).replace(/^Best quality \((\d+p)\)$/, "$1") : "";
+  };
+
+  if (!h) {
+    const ok = await add(pick, true);
+    return { ok, label: ok ? `Downloading ${labelOf(pick)}`.trim() : undefined };
+  }
+  h.set({ state: "ready", video: { title: info.title, thumbnail: info.thumbnail, live: !!info.live, qualities, pick } });
+  const d = await h.decision;
+  if (d.action === "cancel") return { ok: true };
+  if (d.action === "app") return inAppDialog(native, browserId, tab, url, found);
+  if (d.action !== "start" && d.action !== "later") return { ok: false };
+  const preset = d.preset ?? pick;
+  const ok = await add(preset, d.action === "start");
+  if (ok && d.autoNext) await saveSettings({ videoAuto: true });
+  return { ok, label: ok ? (d.action === "start" ? `Downloading ${labelOf(preset)}`.trim() : "Added") : undefined };
 }

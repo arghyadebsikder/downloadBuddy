@@ -33,7 +33,7 @@ const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   state: "downloading", error: null, waitReason: null, attempt: 0, retryAt: null, verifyProgress: null, connectionsActive: 8, resumable: true,
   speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, kind: "http", stage: null, thumbnail: null, live: false, ...o,
 });
-const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, torrentSeedMinutes: 60, schedules: [], startWithSystem: false };
+const SETTINGS = { settingsVersion: 2, downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, torrentSeedMinutes: 60, schedules: [], startWithSystem: false };
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 afterEach(cleanup);
@@ -96,6 +96,12 @@ describe("row", () => {
   it("never shows 100% before completion", () => {
     const { container } = render(<DownloadRow item={view({ downloaded: 1000 })} selected={false} onSelect={noop} onOpen={noop} onMenu={noop} onRetry={noop} />);
     expect(container.textContent).toContain("99%");
+  });
+  it("shows a progress bar with its percentage beside it", () => {
+    const { container } = render(<DownloadRow item={view({ state: "downloading", downloaded: 640, size: 1000 })} selected={false} onSelect={noop} onOpen={noop} onMenu={noop} onRetry={noop} />);
+    const bar = container.querySelector(".barline [role=progressbar]");
+    expect(bar?.getAttribute("aria-valuenow")).toBe("64");
+    expect(container.querySelector(".barline .pct")?.textContent).toBe("64%");
   });
 });
 

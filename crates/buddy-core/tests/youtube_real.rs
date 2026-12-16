@@ -17,6 +17,7 @@ fn url() -> String {
 fn engine(dir: &Path, data: &Path) -> (EngineHandle, tokio::sync::broadcast::Receiver<Event>) {
     Engine::start(Config {
         download_dir: dir.into(),
+        category_folders: false,
         data_dir: Some(
             std::env::var_os("BUDDY_TOOLS_DATA").map_or_else(|| data.into(), Into::into),
         ),

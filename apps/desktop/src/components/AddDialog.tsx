@@ -100,6 +100,7 @@ export function AddDialog({ initialUrl, init, onClose, onVideo, onTorrent }: { i
           <input id="add-dir" type="text" value={dir} onChange={(e) => setDir(e.target.value)} />
           <Button onClick={async () => { const d = await api.pickFolder(dir); if (d) setDir(d); }}>Browse</Button>
         </div>
+        {settings?.categoryFolders && dir === settings.downloadDir && <span className="help">Saved in a folder for its type here: Video, Music, Documents, Compressed, Programs, Images or Other. Pick another folder to save everything there.</span>}
       </div>
       <div className="field">
         <label htmlFor="add-sum">Checksum (optional)</label>

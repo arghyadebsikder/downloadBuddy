@@ -10,7 +10,17 @@ export default defineConfig({
     name: "Download Buddy",
     description: "Sends your browser's downloads to Download Buddy so they finish faster and resume when they fail.",
     // Android browsers have no context menus or native messaging (the mobile build talks HTTP to the app).
-    permissions: ["downloads", "cookies", "storage", "scripting", "tabs", "webRequest", ...(browser === "mobile" ? [] : ["contextMenus", "nativeMessaging"])],
+    // "downloads.ui" lets us hide Chrome's own download bubble while Download Buddy takes over (Chrome and Edge only).
+    permissions: [
+      "downloads",
+      "cookies",
+      "storage",
+      "scripting",
+      "tabs",
+      "webRequest",
+      ...(browser === "mobile" ? [] : ["contextMenus", "nativeMessaging"]),
+      ...(browser === "firefox" || browser === "mobile" ? [] : ["downloads.ui"]),
+    ],
     host_permissions: ["<all_urls>"],
     ...(browser === "firefox"
       ? { browser_specific_settings: { gecko: { id: "extension@downloadbuddy.app", strict_min_version: "128.0" } } }

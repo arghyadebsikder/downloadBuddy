@@ -67,6 +67,7 @@ async fn rig(tweak: impl FnOnce(&mut Config)) -> Rig {
     let (data, dl) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut c = Config {
         download_dir: dl.path().into(),
+        category_folders: false,
         min_segment: 256 * 1024,
         ..Default::default()
     };
@@ -530,4 +531,85 @@ async fn magnet_links_and_torrent_files_open_the_add_dialog() {
         "the dialog can tell from the type"
     );
     assert!(rig.engine.list().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_browser_dialog_can_probe_choose_later_and_skip_the_apps_question() {
+    // The app would ask first (Add dialog); the browser's own dialog already did.
+    let mut rig = rig(|c| {
+        c.ask_before_captured = true;
+        c.category_folders = true;
+    })
+    .await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let url = format!("{}/file/3000000?seed=4&disposition=pack.zip", rig.base);
+
+    // what the dialog shows: the server's name, the size, the folder it will land in
+    let r = c.req("probe", ctx_for(&url)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["payload"]["fileName"], "pack.zip");
+    assert_eq!(r["payload"]["size"], 3_000_000);
+    assert_eq!(r["payload"]["resumable"], true);
+    let folder = std::path::PathBuf::from(r["payload"]["folder"].as_str().unwrap());
+    assert_eq!(folder, rig.dl.path().join("Compressed"));
+
+    // not yet confirmed: the app opens its own Add dialog and nothing is added
+    let r = c.req("capture", ctx_for(&url)).await;
+    assert_eq!(r["payload"]["accepted"], true);
+    assert!(r["payload"]["downloadId"].is_null());
+    assert!(rig.engine.list().await.is_empty());
+
+    // confirmed in the browser, "Download later": added, but paused
+    let mut later = ctx_for(&url);
+    later["confirmed"] = json!(true);
+    later["start"] = json!(false);
+    later["fileName"] = json!("renamed.zip");
+    let r = c.req("capture", later).await;
+    assert_eq!(r["payload"]["accepted"], true, "{r}");
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let list = rig.engine.list().await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].state, State::Paused);
+    assert_eq!(list[0].file_name, "renamed.zip");
+
+    // confirmed, start now: downloads into the Compressed folder
+    let mut now = ctx_for(&url);
+    now["confirmed"] = json!(true);
+    now["fileName"] = json!("now.zip");
+    let r = c.req("capture", now).await;
+    let id2: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let v = wait_for(&mut rig, id2, State::Completed).await;
+    assert_eq!(v.file_name, "now.zip");
+    assert!(rig.dl.path().join("Compressed/now.zip").is_file());
+    let _ = id;
+}
+
+#[tokio::test]
+async fn a_video_page_can_be_added_with_a_chosen_quality() {
+    let rig = rig(|c| c.category_folders = true).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let mut m = ctx_for("https://video.example/watch/42");
+    m["preset"] = json!("p720");
+    m["title"] = json!("My: clip?");
+    m["start"] = json!(false);
+    let r = c.req("media_add", m).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let list = rig.engine.list().await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, Kind::Media);
+    assert!(list[0].file_name.ends_with(".mp4"), "{}", list[0].file_name);
+    assert_eq!(list[0].state, State::Paused);
+    // a page that isn't a web address is refused
+    let r = c.req("media_add", ctx_for("file:///x")).await;
+    assert_eq!(r["error"]["code"], "E_BAD_REQUEST");
 }

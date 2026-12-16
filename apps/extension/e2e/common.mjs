@@ -19,7 +19,7 @@ export function workspace(name, cdpPort) {
   const dirs = Object.fromEntries(["data", "dl", "profile", "browser-dl"].map((d) => [d, path.join(work, d)]));
   fs.rmSync(work, { recursive: true, force: true });
   Object.values(dirs).forEach((d) => fs.mkdirSync(d, { recursive: true }));
-  fs.writeFileSync(path.join(dirs.data, "settings.json"), JSON.stringify({ downloadDir: dirs.dl, closeToTray: false }));
+  fs.writeFileSync(path.join(dirs.data, "settings.json"), JSON.stringify({ downloadDir: dirs.dl, closeToTray: false, categoryFolders: false, startWithSystem: false, settingsVersion: 2 }));
   const env = { ...process.env, BUDDY_DATA_DIR: dirs.data, BUDDY_REGISTER_ALL: "1", BUDDY_NO_LAUNCH: "1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}` };
   return { ...dirs, work, env };
 }

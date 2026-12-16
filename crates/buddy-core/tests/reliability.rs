@@ -39,6 +39,7 @@ fn file_sha(p: &Path) -> String {
 fn cfg(dir: &Path) -> Config {
     Config {
         download_dir: dir.into(),
+        category_folders: false,
         min_segment: 256 * 1024,
         ..Default::default()
     }
@@ -429,6 +430,7 @@ async fn a_schedule_starts_the_queue_and_says_when_it_is_done() {
     let dir = tempfile::tempdir().unwrap();
     let (h, mut rx) = Engine::start(Config {
         download_dir: dir.path().into(),
+        category_folders: false,
         ..Default::default()
     });
 

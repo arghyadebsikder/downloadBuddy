@@ -6,6 +6,9 @@ import { Native } from "@/lib/native";
 import { MOBILE, type App, type PopupState } from "@/lib/protocol";
 import { isMagnet } from "@/lib/rules";
 import { grabVideo, sniffedFor, watchStreams } from "@/lib/video";
+import { decide, dialogData, watchDialogs } from "@/lib/dialog";
+import { collectHrefs } from "@/lib/hrefs";
+import { resetBrowserUi } from "@/lib/ui";
 import { adoptDefaults, getSettings, saveSettings, watchSettings } from "@/lib/settings";
 
 /** "chrome" | "edge" | "firefox" | "brave" as the app wants it. */
@@ -34,7 +37,9 @@ export default defineBackground(() => {
     else if (kind === "settings_changed") await saveSettings(payload ?? {}); // the app's Settings screen wins
   };
 
+  void resetBrowserUi(); // a worker that was stopped while Chrome's download bubble was hidden
   watchSettings();
+  watchDialogs();
   watchDownloads(native, browserId);
   watchStreams();
   setupMenus(native, browserId);
@@ -54,9 +59,20 @@ export default defineBackground(() => {
       } else if (msg?.type === "grab" || msg?.type === "grabStream") {
         // From the page's overlay button (sender.tab) or the popup (the active tab).
         const tab = _sender.tab ?? (await browser.tabs.query({ active: true, currentWindow: true }))[0];
-        if (!tab) return respond(false);
-        const r = await grabVideo(native, browserId, { id: tab.id, url: tab.url, title: tab.title, incognito: tab.incognito }, msg.type === "grabStream" ? msg.url : undefined);
-        respond(r.ok);
+        if (!tab) return respond({ ok: false });
+        // The links around the video say which video is meant when the page is a feed.
+        let hrefs: string[] = Array.isArray(msg.hrefs) ? msg.hrefs.filter((h: unknown) => typeof h === "string").slice(0, 400) : [];
+        if (!hrefs.length && msg.type === "grab" && !_sender.tab && tab.id != null) {
+          hrefs = ((await browser.scripting.executeScript({ target: { tabId: tab.id }, func: collectHrefs }).catch(() => []))[0]?.result as string[] | undefined) ?? [];
+        }
+        respond(await grabVideo(native, browserId, { id: tab.id, url: tab.url, title: tab.title, incognito: tab.incognito }, msg.type === "grabStream" ? msg.url : undefined, hrefs));
+      } else if (msg?.type === "dialogGet") {
+        respond(dialogData(String(msg.id)));
+      } else if (msg?.type === "dialogDecide") {
+        decide(String(msg.id), msg.decision);
+        respond(true);
+      } else if (msg?.type === "ping") {
+        respond(true); // the open window keeps the worker awake while the person decides
       } else if (msg?.type === "magnet" && isMagnet(String(msg.url))) {
         // A clicked magnet link: false makes the page open it the usual way.
         if (["not-installed", "version-mismatch", "not-paired"].includes(native.connection)) return respond(false);

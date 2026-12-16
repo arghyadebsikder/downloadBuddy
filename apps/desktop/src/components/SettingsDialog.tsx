@@ -68,7 +68,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
       <div className="field check"><label><input type="checkbox" checked={s.autoResume} onChange={(e) => set("autoResume", e.target.checked)} /> Continue unfinished downloads when the app starts</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.keepAwake} onChange={(e) => set("keepAwake", e.target.checked)} /> Keep the computer awake while downloading</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.verifyFiles} onChange={(e) => set("verifyFiles", e.target.checked)} /> Check finished files (checksum) when one is known</label></div>
-      <div className="field check"><label><input type="checkbox" checked={s.categoryFolders} onChange={(e) => set("categoryFolders", e.target.checked)} /> Sort downloads into folders by type (Video, Music…)</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.categoryFolders} onChange={(e) => set("categoryFolders", e.target.checked)} /> Sort downloads into folders by type inside the download folder (Video, Music, Documents, Compressed, Programs, Images, Other)</label></div>
       <div className="field">
         <label htmlFor="s-retry">Retries before giving up (0 = never give up)</label>
         <input id="s-retry" type="number" min={0} max={1000} value={s.retryAttempts} onChange={(e) => set("retryAttempts", Math.max(0, +e.target.value || 0))} />

@@ -288,12 +288,16 @@ impl Manager {
             .dir
             .clone()
             .unwrap_or_else(|| self.cfg.download_dir.clone());
-        if matches!(req.kind, Kind::Stream | Kind::Media)
-            && req.dir.is_none()
+        // The default folder is sorted into Video, Music, Documents, Compressed, Programs...
+        // A folder picked by hand is used as it is. A name that isn't known yet is sorted
+        // once the server has answered (see the http task).
+        let name = req.file_name.as_deref().map(str::trim).unwrap_or("");
+        if req.kind != Kind::Torrent
             && self.cfg.category_folders
+            && !name.is_empty()
+            && category::same_dir(&dir, &self.cfg.download_dir)
         {
-            let name = req.file_name.as_deref().unwrap_or("");
-            dir = dir.join(category::folder_name(category::category_for(name, None)));
+            dir = category::sorted_dir(&dir, name, None);
         }
         std::fs::create_dir_all(&dir)?;
         let file_name = req
@@ -1075,7 +1079,7 @@ impl Manager {
                     id,
                     url: r.url.clone(),
                     dir: r.dir.clone(),
-                    default_dir: r.dir == self.cfg.download_dir,
+                    default_dir: category::same_dir(&r.dir, &self.cfg.download_dir),
                     file_name: r.file_name.clone(),
                     size: r.size,
                     etag: r.etag.clone(),

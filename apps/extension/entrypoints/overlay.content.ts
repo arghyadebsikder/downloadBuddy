@@ -1,4 +1,5 @@
 import { browser } from "wxt/browser";
+import { collectHrefs } from "@/lib/hrefs";
 import { intentLink, MOBILE } from "@/lib/protocol";
 
 /** A "Download" button that appears on a playing video when the mouse is over it. */
@@ -22,7 +23,9 @@ export default defineContentScript({
     root.append(pill);
     let hideTimer = 0;
     let fallback = ""; // mobile: the app couldn't be reached, so the next tap opens it
+    let current: HTMLVideoElement | null = null;
     const show = (v: HTMLVideoElement) => {
+      current = v;
       const r = v.getBoundingClientRect();
       host.style.left = `${Math.max(4, Math.min(innerWidth - 120, r.right - 120))}px`;
       host.style.top = `${Math.max(4, r.top + 8)}px`;
@@ -42,14 +45,17 @@ export default defineContentScript({
         return;
       }
       pill.textContent = "Sending…";
-      void browser.runtime.sendMessage({ type: "grab", pageUrl: location.href, title: document.title }).then((ok) => {
+      // The links around the video tell the app which video it is when the page is a feed.
+      const hrefs = window === window.top ? collectHrefs(current) : [];
+      void browser.runtime.sendMessage({ type: "grab", pageUrl: location.href, title: document.title, hrefs }).then((r: { ok?: boolean; label?: string } | boolean) => {
+        const ok = typeof r === "object" ? !!r?.ok : !!r;
         if (MOBILE && !ok) {
           fallback = intentLink(location.href);
           pill.textContent = "Open in app";
           return;
         }
-        pill.textContent = "✓ Sent";
-        setTimeout(() => ((pill.textContent = "⬇ Download"), (host.style.display = "none")), 1200);
+        pill.textContent = ok ? `✓ ${(typeof r === "object" && r?.label) || "Sent"}` : "Couldn't send";
+        setTimeout(() => ((pill.textContent = "⬇ Download"), (host.style.display = "none")), 2200);
       });
     });
 

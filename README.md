@@ -158,6 +158,31 @@ The macOS (Apple Silicon and Intel) and Linux (deb, rpm, AppImage) installers ar
 `release` workflow on GitHub; download them from the run's "Artifacts". The macOS app has no Apple
 developer signature, so on first start open it from System Settings > Privacy & Security > Open Anyway.
 
+## Where files go
+
+Downloads are saved in your Downloads folder, sorted like IDM into `Video`, `Music`, `Documents`,
+`Compressed`, `Programs`, `Images` and `Other`. A folder is made the first time a type is needed and
+reused after that. Picking another folder in the Add dialog saves there as it is, and
+Settings > Sort downloads into folders by type turns the sorting off.
+
+The app keeps running in the tray when its window is closed, starts with Windows (hidden), and shows
+a progress bar for every download, in the taskbar button too.
+
+## Browser extension downloads
+
+When the browser starts a download, the extension hides Chrome's own download bubble and opens an
+IDM-style window: link, file name, the folder it will be saved in, size, and **Start Download /
+Download Later / Cancel**. "Let the browser download it" keeps the normal browser download. Tick
+"Start downloads at once from now on" (or turn the window off in the extension options) for fully
+automatic downloads.
+
+Videos work the same way. The **Download** button on a video (or in the extension popup) opens a
+window with the quality list. The recommended resolution (options, 1080p by default, or "Best
+available") is preselected, and if the video doesn't have it the closest one is used. Turn on
+"Download videos automatically" to skip the window. On feeds such as the Facebook home page the
+extension finds the link of the post the video belongs to, because yt-dlp can't read the feed itself.
+Hiding Chrome's bubble needs the `downloads.ui` permission and works in Chrome and Edge only.
+
 ## Video sites and streams
 
 The app uses yt-dlp, FFmpeg and Deno for video pages. The installers include them, and yt-dlp is

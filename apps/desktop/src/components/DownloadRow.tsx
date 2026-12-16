@@ -89,12 +89,18 @@ export function DownloadRow({ item: v, selected, style, onSelect, onOpen, onMenu
     : v.state === "verifying" ? <ProgressBar value={v.verifyProgress ?? null} state="verifying" />
     : <ProgressBar value={pct == null ? 0 : v.downloaded / (v.size || 1)} state={v.state} />;
 
+  // A bar sits beside its percentage, so progress can be read at a glance (also in the tray window).
+  const showPct = v.state === "downloading" && pct != null && !v.live && !v.stage;
+  const barLine = bar && v.state !== "failed" && !v.seeding
+    ? <div className="barline">{bar}{showPct && <span className="pct">{pct}%</span>}</div>
+    : bar;
+
   return (
     <div className={clsx("row", selected && "selected", dropMark && "drop")} style={style} data-state={v.state} role="row" aria-selected={selected} draggable={draggable} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onClick={onSelect} onDoubleClick={onOpen} onContextMenu={onMenu}>
       <span className="ficon">{v.thumbnail ? <img className="thumb" src={v.thumbnail} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} /> : <FileIcon name={displayName(v)} />}</span>
       <div className="name">
         <span className="t" title={displayName(v)}>{displayName(v)}{v.source && v.source !== "manual" && <span className="src" title={`Captured from ${browserName(v.source)}`}><Globe size={12} /></span>}</span>
-        {(v.state === "failed" || v.state === "linkExpired" || (v.state === "waiting" && v.error)) && v.error ? <span className={v.state === "failed" ? "err" : "err warn"} title={v.error.message}>{v.error.message}</span> : bar}
+        {(v.state === "failed" || v.state === "linkExpired" || (v.state === "waiting" && v.error)) && v.error ? <span className={v.state === "failed" ? "err" : "err warn"} title={v.error.message}>{v.error.message}</span> : barLine}
       </div>
       <span className="num">{v.size != null ? formatSize(v.size) : "—"}</span>
       <span title={v.state === "downloading" ? `${v.connectionsActive} connections` : undefined}>{status}</span>

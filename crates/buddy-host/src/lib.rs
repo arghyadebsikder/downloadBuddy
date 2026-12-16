@@ -171,9 +171,9 @@ pub fn run<R: Read + Send + 'static, W: Write>(
                 };
                 let msg: Value = serde_json::from_slice(&frame).unwrap_or(Value::Null);
                 let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
-                // Only these two justify starting the app; anything else just checks whether it is up now.
-                let launch = matches!(kind, "open_app" | "capture");
-                let budget = if kind == "capture" {
+                // Only these justify starting the app; anything else just checks whether it is up now.
+                let launch = matches!(kind, "open_app" | "capture" | "probe");
+                let budget = if matches!(kind, "capture" | "probe") {
                     wait.min(Duration::from_secs(4))
                 } else {
                     wait

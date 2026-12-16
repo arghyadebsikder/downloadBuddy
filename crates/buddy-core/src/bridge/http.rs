@@ -157,8 +157,8 @@ async fn answer(s: &Server, origin: Option<&HeaderValue>, req: Request) -> Respo
     }
     let kind = match path.strip_prefix("/v1/").unwrap_or("") {
         "status" if parts.method == Method::GET || parts.method == Method::POST => "get_status",
-        k @ ("hello" | "capture" | "add" | "add_batch" | "media_check" | "media_grab"
-        | "open_app")
+        k @ ("hello" | "capture" | "probe" | "add" | "add_batch" | "media_check" | "media_grab"
+        | "media_add" | "open_app")
             if parts.method == Method::POST =>
         {
             k

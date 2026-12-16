@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { browser } from "wxt/browser";
 import { DEFAULT_SETTINGS, MOBILE, type PopupState, type Settings } from "@/lib/protocol";
+import { QUALITY_CHOICES } from "@/lib/pick";
 import "./style.css";
 
 const send = <T,>(m: unknown) => browser.runtime.sendMessage(m) as Promise<T>;
@@ -54,9 +55,24 @@ function Options() {
           <input type="number" min={0} value={Math.round(s.minSizeBytes / 1048576)} onChange={(e) => save({ minSizeBytes: Math.max(0, +e.target.value || 0) * 1048576 })} /> MB
         </label>
       </section>
+      {!MOBILE && (
+        <section>
+          <h2>Download window</h2>
+          <label><input type="checkbox" checked={s.askBeforeDownload} onChange={(e) => save({ askBeforeDownload: e.target.checked })} /> Show a download window before each download (name, size, folder, Start / Later / Cancel)</label>
+          <p className="muted">Off = automatic: downloads start at once, without a window.</p>
+        </section>
+      )}
       <section>
         <h2>Videos</h2>
         <label><input type="checkbox" checked={s.showOverlay} onChange={(e) => save({ showOverlay: e.target.checked })} /> Show a Download button on videos</label>
+        <label><input type="checkbox" checked={s.videoAuto} onChange={(e) => save({ videoAuto: e.target.checked })} /> Download videos automatically, without asking for a quality</label>
+        <label>
+          Recommended resolution{" "}
+          <select value={s.videoQuality} onChange={(e) => save({ videoQuality: +e.target.value })}>
+            {QUALITY_CHOICES.map((h) => <option key={h} value={h}>{h ? `${h}p` : "Best available"}</option>)}
+          </select>
+        </label>
+        <p className="muted">If a video doesn't have the recommended resolution, the closest one is used. This is also what the video window suggests.</p>
       </section>
       <section>
         <h2>File types</h2>

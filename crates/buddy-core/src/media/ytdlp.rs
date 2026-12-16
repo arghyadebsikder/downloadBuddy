@@ -619,6 +619,13 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
         ]
         .map(String::from),
     );
+    // The same answer in a file, always UTF-8: the console may turn a title with accents or
+    // emoji into bytes this program can't read, and then the name above never arrives.
+    a.extend([
+        "--print-to-file".into(),
+        "after_move:%(filepath)s".into(),
+        saved_file(j).to_string_lossy().into_owned(),
+    ]);
     a.extend([
         "--concurrent-fragments".into(),
         j.connections.clamp(1, 16).to_string(),
@@ -708,6 +715,53 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
     a.push("--".into());
     a.push(j.url.clone());
     a
+}
+
+/// Where yt-dlp writes the path of the finished file for this download.
+fn saved_file(j: &MediaJob) -> PathBuf {
+    j.data_dir
+        .clone()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("tmp")
+        .join(format!("{}.saved", j.id))
+}
+
+/// What the file written by `--print-to-file` says: the last path in it.
+fn read_saved_file(path: &Path) -> Option<String> {
+    let text = std::fs::read(path).ok()?;
+    String::from_utf8_lossy(&text)
+        .lines()
+        .map(|l| l.trim().trim_start_matches('\u{feff}'))
+        .rfind(|l| !l.is_empty())
+        .map(String::from)
+}
+
+/// Last resort when yt-dlp succeeded but named no file: the newest finished file in the folder
+/// that was written since the run started, preferring the name we asked for.
+fn find_saved(dir: &Path, stem: &str, since: std::time::SystemTime) -> Option<String> {
+    let skip = [
+        ".part", ".ytdl", ".temp", ".tmp", ".frag", ".json", ".vtt", ".srt",
+    ];
+    let mut best: Option<(bool, std::time::SystemTime, PathBuf)> = None;
+    for f in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        let lower = name.to_lowercase();
+        if skip.iter().any(|x| lower.ends_with(x)) || lower.contains(".part-") {
+            continue;
+        }
+        let Ok(meta) = f.metadata() else { continue };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || modified < since {
+            continue;
+        }
+        let named = !stem.is_empty() && name.starts_with(&format!("{stem}."));
+        if best.as_ref().is_none_or(|b| (named, modified) > (b.0, b.1)) {
+            best = Some((named, modified, f.path()));
+        }
+    }
+    best.map(|b| b.2.to_string_lossy().into_owned())
 }
 
 #[derive(Debug, PartialEq)]
@@ -842,7 +896,9 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
         return Ok(None);
     };
     let path = file.ok_or_else(|| {
-        BuddyError::Other("yt-dlp finished but didn't say where it saved the file.".into())
+        BuddyError::Other(
+            "The download finished but the file couldn't be found. Press Retry.".into(),
+        )
     })?;
     let size = tokio::fs::metadata(&path).await?.len();
     let name = Path::new(&path)
@@ -877,11 +933,35 @@ async fn fetch(j: &MediaJob, cancel: &CancellationToken) -> Result<Saved> {
         _ => None,
     };
     let args = download_args(j, cookie_file.as_ref().map(|c| c.path()));
+    let saved = saved_file(j);
+    if let Some(d) = saved.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::remove_file(&saved);
+    let started = std::time::SystemTime::now() - Duration::from_secs(5);
     j.prog.set_stage(Some("Starting..."));
-    match &j.tools.backend {
+    let mut out = match &j.tools.backend {
         Some(b) => download_with(b.clone(), j, args, cancel).await,
         None => download_process(j, &args, cancel).await,
+    };
+    // yt-dlp finished without telling us the file: read the file it wrote, then look in the folder.
+    if let Ok(Some(None)) = out {
+        let stem = j
+            .file_name
+            .rsplit_once('.')
+            .map_or(&*j.file_name, |(s, _)| s);
+        let dir = if j.spec.live {
+            work_dir(&j.dir, &j.file_name)
+        } else {
+            j.dir.clone()
+        };
+        let named = read_saved_file(&saved)
+            .filter(|p| Path::new(p).is_file())
+            .or_else(|| find_saved(&dir, stem, started));
+        out = Ok(Some(named));
     }
+    let _ = std::fs::remove_file(&saved);
+    out
 }
 
 /// What yt-dlp's output lines have told us so far.
@@ -952,15 +1032,25 @@ async fn download_process(
 ) -> Result<Saved> {
     let mut child = proc::command(&j.tools.ytdlp)
         .args(args)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| BuddyError::Io(format!("couldn't start yt-dlp: {e}")))?;
     let pid = child.id();
-    let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
+    // Read bytes, not text: a title with a character the console can't write as UTF-8 would
+    // otherwise end the reading, and the file name at the very end would be lost.
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let (mut out_buf, mut err_buf) = (Vec::<u8>::new(), Vec::<u8>::new());
     let (mut tail, mut lines) = (Vec::<String>::new(), Lines::default());
     let (mut out_open, mut err_open) = (true, true);
+    let text = |b: &mut Vec<u8>| {
+        let t = String::from_utf8_lossy(b).trim_end().to_string();
+        b.clear();
+        t
+    };
     while out_open || err_open {
         tokio::select! {
             _ = cancel.cancelled() => {
@@ -968,12 +1058,12 @@ async fn download_process(
                 let _ = child.wait().await;
                 return Ok(None);
             }
-            l = out.next_line(), if out_open => match l {
-                Ok(Some(l)) => lines.read(&l, &j.prog),
+            n = out.read_until(b'\n', &mut out_buf), if out_open => match n {
+                Ok(n) if n > 0 => { let l = text(&mut out_buf); lines.read(&l, &j.prog) }
                 _ => out_open = false,
             },
-            l = err.next_line(), if err_open => match l {
-                Ok(Some(l)) => { tail.push(l); if tail.len() > 30 { tail.remove(0); } }
+            n = err.read_until(b'\n', &mut err_buf), if err_open => match n {
+                Ok(n) if n > 0 => { let l = text(&mut err_buf); tail.push(l); if tail.len() > 30 { tail.remove(0); } }
                 _ => err_open = false,
             },
         }
@@ -1029,6 +1119,28 @@ mod tests {
         };
         assert_eq!(p.entries.len(), 2);
         assert_eq!(p.entries[1].title, "https://s/b");
+    }
+
+    #[test]
+    fn finds_the_saved_file_without_its_name_on_stdout() {
+        let d = tempfile::tempdir().unwrap();
+        let before = std::time::SystemTime::now() - Duration::from_secs(5);
+        std::fs::write(d.path().join("Old.mp4"), b"x").unwrap();
+        std::fs::write(d.path().join("Clip \u{1F680} 16K.mp4.part"), b"x").unwrap();
+        std::fs::write(d.path().join("Clip \u{1F680} 16K.mp4"), b"data").unwrap();
+        std::fs::write(d.path().join("Clip \u{1F680} 16K.en.vtt"), b"x").unwrap();
+        // The file yt-dlp wrote is read as UTF-8 whatever the console used.
+        let list = d.path().join("saved");
+        std::fs::write(&list, "\u{feff}C:/x/Clip \u{1F680} 16K.mp4\n\n").unwrap();
+        assert_eq!(
+            read_saved_file(&list).as_deref(),
+            Some("C:/x/Clip \u{1F680} 16K.mp4")
+        );
+        let found = find_saved(d.path(), "Clip \u{1F680} 16K", before).unwrap();
+        assert!(found.ends_with("Clip \u{1F680} 16K.mp4"), "{found}");
+        // Nothing new since the run began: nothing is guessed.
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        assert!(find_saved(d.path(), "Clip", later).is_none());
     }
 
     #[test]

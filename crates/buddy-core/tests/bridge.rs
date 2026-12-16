@@ -37,6 +37,7 @@ impl Rig {
         let data = tempfile::tempdir().unwrap();
         let cfg = Config {
             download_dir: data.path().into(),
+            category_folders: false,
             data_dir: Some(data.path().into()),
             ..Default::default()
         };

@@ -1,7 +1,9 @@
 import { browser } from "wxt/browser";
 import { cookieHeader, fileNameOf, isWebUrl, shouldCapture, type CookieLike } from "./rules";
 import type { App, RequestContext } from "./protocol";
-import { cachedSettings, getSettings } from "./settings";
+import { cachedSettings, getSettings, saveSettings } from "./settings";
+import { canShowDialog, openDialog } from "./dialog";
+import { hideBrowserUi, showBrowserUi } from "./ui";
 
 const CAPTURE_TIMEOUT_MS = 5000;
 /** Downloads the browser must finish itself (rejected or failed): never ask twice. */
@@ -34,9 +36,48 @@ export async function contextFor(
   };
 }
 
+type Outcome = "taken" | "cancelled" | "browser";
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 /**
- * downloads.onCreated → rules → pause → ask the app → cancel on accept, resume on anything else.
- * Whatever goes wrong, the browser finishes the download itself.
+ * The IDM-style window: show what is about to be downloaded, wait for Start / Later / Cancel, then
+ * hand it to the app. Skips the window when the app can't take the file anyway (the browser keeps it).
+ */
+async function throughDialog(native: App, ctx: RequestContext, askAgain: boolean): Promise<Outcome> {
+  const send = (extra: Partial<RequestContext> & Record<string, unknown>) => native.request("capture", { ...ctx, ...extra }, 20_000);
+  const probe = native.request("probe", ctx, 10_000);
+  // A quick answer decides before any window flashes up.
+  const first = await Promise.race([probe, sleep(700).then(() => null)]);
+  if (first && !first.ok) return "browser";
+  if (first?.ok && first.payload?.torrent) return (await send({})).payload?.accepted ? "taken" : "browser"; // the app asks which files
+
+  const h = openDialog({
+    kind: "file",
+    url: ctx.url,
+    state: first ? "ready" : "checking",
+    file: first?.ok ? first.payload : undefined,
+    recommended: 0,
+  });
+  if (!first) {
+    void probe.then((r) => {
+      if (!r.ok) h.finish({ action: "browser" });
+      else if (r.payload?.torrent) h.finish({ action: "start" });
+      else h.set({ state: "ready", file: r.payload });
+    });
+  }
+  const d = await h.decision;
+  if (d.action === "cancel") return "cancelled";
+  if (d.action !== "start" && d.action !== "later") return "browser";
+  const name = d.fileName?.trim() || (first?.ok ? first.payload?.fileName : undefined) || ctx.fileName;
+  const r = await send({ fileName: name, confirmed: true, start: d.action === "start" });
+  if (d.autoNext && askAgain) await saveSettings({ askBeforeDownload: false });
+  return r.ok && r.payload?.accepted ? "taken" : "browser";
+}
+
+/**
+ * downloads.onCreated → rules → pause → (window) → hand to the app → cancel on accept, resume on
+ * anything else. Whatever goes wrong, the browser finishes the download itself.
  */
 export function watchDownloads(native: App, browserId: string) {
   // Mobile browsers may lack parts of the downloads API.
@@ -46,6 +87,7 @@ export function watchDownloads(native: App, browserId: string) {
   const pausing = !import.meta.env.FIREFOX && typeof browser.downloads.pause === "function";
   browser.downloads.onCreated.addListener(async (item) => {
     if (passthrough.has(item.id)) return;
+    let hidden = false;
     try {
       // Decide without waiting on storage when we can: a fast download can finish within milliseconds.
       const s = cachedSettings() ?? (await getSettings());
@@ -53,11 +95,20 @@ export function watchDownloads(native: App, browserId: string) {
       const candidate = { url: item.url, finalUrl, filename: item.filename, mime: item.mime, fileSize: item.fileSize, incognito: item.incognito, byExtension: !!item.byExtensionId };
       if (!shouldCapture(candidate, s)) return;
       if (["not-installed", "version-mismatch", "not-paired"].includes(native.connection)) return;
+      // The browser's own download bubble and animation would only confuse: hide them while we decide.
+      hidden = true;
+      void hideBrowserUi();
       const paused = pausing ? browser.downloads.pause(item.id).catch(() => {}) : Promise.resolve();
       const ctx = await contextFor(finalUrl, { referrer: item.referrer, fileName: fileNameOf(item.filename), mime: item.mime, size: item.fileSize, incognito: item.incognito, browserId });
       await paused;
-      const r = await native.request("capture", ctx, CAPTURE_TIMEOUT_MS);
-      if (r.ok && r.payload?.accepted) {
+      let outcome: Outcome;
+      if (s.askBeforeDownload && canShowDialog()) {
+        outcome = await throughDialog(native, ctx, true);
+      } else {
+        const r = await native.request("capture", ctx, CAPTURE_TIMEOUT_MS);
+        outcome = r.ok && r.payload?.accepted ? "taken" : "browser";
+      }
+      if (outcome !== "browser") {
         await browser.downloads.cancel(item.id).catch(() => {});
         // A very fast download may already be finished: remove the browser's copy, the app has its own.
         const [now] = (await browser.downloads.search?.({ id: item.id })?.catch(() => [])) ?? [];
@@ -71,6 +122,9 @@ export function watchDownloads(native: App, browserId: string) {
     } catch {
       passthrough.add(item.id);
       if (pausing) await browser.downloads.resume(item.id).catch(() => {});
+    } finally {
+      // Give the erase a moment, so the bubble doesn't flash up for a download that is already gone.
+      if (hidden) void sleep(1500).then(showBrowserUi);
     }
   });
 }

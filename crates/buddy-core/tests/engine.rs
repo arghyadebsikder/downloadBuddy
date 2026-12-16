@@ -37,6 +37,7 @@ fn file_sha(p: &Path) -> String {
 fn cfg(dir: &Path) -> Config {
     Config {
         download_dir: dir.into(),
+        category_folders: false,
         min_segment: 256 * 1024,
         ..Default::default()
     }
@@ -290,4 +291,62 @@ async fn wait_failed(rx: &mut Receiver<Event>, id: DownloadId) -> ErrorInfo {
             }
         }
     }
+}
+
+/// Downloads land in Video / Compressed / Programs... inside the download folder, whether the
+/// name came from the server or from the Add dialog (which always sends a name and the folder).
+#[tokio::test]
+async fn downloads_are_sorted_into_type_folders_by_default() {
+    let base = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut rx) = Engine::start(Config {
+        download_dir: dir.path().into(),
+        min_segment: 256 * 1024,
+        ..Default::default()
+    });
+    assert!(Config::default().category_folders);
+    // 1. Name from the server (Content-Disposition), no folder given.
+    let a = h
+        .add(req(format!(
+            "{base}/file/100000?seed=1&disposition=pack.zip"
+        )))
+        .await
+        .unwrap();
+    // 2. Name and the default folder both given, as the Add dialog does.
+    let b = h
+        .add(AddRequest {
+            dir: Some(dir.path().into()),
+            file_name: Some("setup.exe".into()),
+            ..req(format!("{base}/file/100000?seed=2"))
+        })
+        .await
+        .unwrap();
+    // 3. A folder picked by hand is used exactly as it is.
+    let own = dir.path().join("mine");
+    let c = h
+        .add(AddRequest {
+            dir: Some(own.clone()),
+            file_name: Some("notes.pdf".into()),
+            ..req(format!("{base}/file/100000?seed=3"))
+        })
+        .await
+        .unwrap();
+    for id in [a, b, c] {
+        wait(&mut rx, id, State::Completed, 30).await;
+    }
+    assert!(dir.path().join("Compressed/pack.zip").is_file());
+    assert!(dir.path().join("Programs/setup.exe").is_file());
+    assert!(own.join("notes.pdf").is_file());
+    assert!(!dir.path().join("Documents").exists());
+    // A second file of the same type goes into the folder that is already there.
+    let d = h
+        .add(AddRequest {
+            file_name: Some("other.zip".into()),
+            ..req(format!("{base}/file/50000?seed=4"))
+        })
+        .await
+        .unwrap();
+    wait(&mut rx, d, State::Completed, 30).await;
+    assert!(dir.path().join("Compressed/other.zip").is_file());
+    assert!(dir.path().join("Compressed/pack.zip").is_file());
 }

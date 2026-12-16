@@ -234,6 +234,108 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                 Err(_) => err(&id, "E_NET_TIMEOUT", "Checking the page took too long."),
             }
         }
+        // What the browser's own dialog shows before the person decides: name, size, folder.
+        "probe" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            let h = headers_of(
+                rc.cookies.as_deref(),
+                rc.referrer.as_deref(),
+                &rc.user_agent,
+            );
+            let (dir, sorted) = {
+                let c = ctx.cfg.lock().unwrap();
+                (c.download_dir.clone(), c.category_folders)
+            };
+            match ctx.engine.probe_within(&rc.url, &h, &dir, 8).await {
+                Ok(p) => {
+                    let name = rc
+                        .file_name
+                        .clone()
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| p.base_name.clone());
+                    let folder = if sorted {
+                        crate::category::sorted_dir(&dir, &name, p.mime.as_deref())
+                    } else {
+                        dir
+                    };
+                    let torrent = name.to_ascii_lowercase().ends_with(".torrent")
+                        || p.mime
+                            .as_deref()
+                            .is_some_and(|m| m.starts_with("application/x-bittorrent"));
+                    ok(
+                        &id,
+                        json!({ "fileName": name, "size": p.size, "resumable": p.ranges,
+                                "mime": p.mime, "folder": folder.to_string_lossy(), "torrent": torrent }),
+                    )
+                }
+                Err(e) => err(&id, &e.code(), &e.message()),
+            }
+        }
+        // A video page the person chose a quality for (in the browser's dialog, or automatically).
+        "media_add" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload.clone()) else {
+                return bad(&id, "Malformed video request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            let text = |k: &str| {
+                payload
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(String::from)
+            };
+            let (container, subs, default_preset) = {
+                let c = ctx.cfg.lock().unwrap();
+                (c.media_container.clone(), c.media_subs, c.media_quality)
+            };
+            let preset = payload
+                .get("preset")
+                .and_then(|p| serde_json::from_value(p.clone()).ok())
+                .unwrap_or(default_preset);
+            let spec = crate::media::ytdlp::MediaSpec {
+                preset,
+                container,
+                subs,
+                title: text("title"),
+                thumbnail: text("thumbnail"),
+                live: payload
+                    .get("live")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                ..Default::default()
+            };
+            let req = crate::media::resolver::media_request(
+                &rc.url,
+                spec,
+                None,
+                headers_of(
+                    rc.cookies.as_deref(),
+                    rc.referrer.as_deref(),
+                    &rc.user_agent,
+                ),
+                Some(rc.browser.clone()),
+            );
+            let mut req = req;
+            req.start = rc.start.unwrap_or(true);
+            let name = req.file_name.clone().unwrap_or_default();
+            match ctx.engine.add(req).await {
+                Ok(dl) => {
+                    ctx.hooks.captured(dl, &name, &rc.browser, false);
+                    ok(
+                        &id,
+                        json!({ "downloadId": dl.to_string(), "fileName": name }),
+                    )
+                }
+                Err(e) => err(&id, &e.code(), &e.message()),
+            }
+        }
         "get_status" => ok(&id, status(ctx).await),
         "open_app" => {
             let view = payload
@@ -275,7 +377,7 @@ pub fn add_request(c: &RequestContext) -> AddRequest {
         file_name: c.file_name.clone().filter(|n| !n.trim().is_empty()),
         headers: headers_of(c.cookies.as_deref(), c.referrer.as_deref(), &c.user_agent),
         source: Some(c.browser.clone()),
-        start: true,
+        start: c.start.unwrap_or(true),
         ..Default::default()
     }
 }

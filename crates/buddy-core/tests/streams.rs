@@ -20,6 +20,7 @@ async fn server() -> String {
 fn cfg(dir: &Path) -> Config {
     Config {
         download_dir: dir.into(),
+        category_folders: false,
         ..Default::default()
     }
 }

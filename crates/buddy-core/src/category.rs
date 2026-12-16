@@ -1,5 +1,5 @@
 use crate::types::Category;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn category_for(file_name: &str, mime: Option<&str>) -> Category {
     let ext = Path::new(file_name)
@@ -39,9 +39,42 @@ pub fn folder_name(c: Category) -> &'static str {
     }
 }
 
+/// The same folder, however it was typed: Windows ignores case and a trailing slash.
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if cfg!(windows) {
+        let norm = |p: &Path| {
+            p.to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase()
+        };
+        return norm(a) == norm(b);
+    }
+    false
+}
+
+/// `base/Video`, `base/Compressed`... for a file name, like IDM's folders.
+pub fn sorted_dir(base: &Path, file_name: &str, mime: Option<&str>) -> PathBuf {
+    base.join(folder_name(category_for(file_name, mime)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorts_into_type_folders() {
+        let base = Path::new("dl");
+        assert_eq!(sorted_dir(base, "setup.exe", None), base.join("Programs"));
+        assert_eq!(sorted_dir(base, "a.zip", None), base.join("Compressed"));
+        assert_eq!(sorted_dir(base, "a.pdf", None), base.join("Documents"));
+        assert_eq!(sorted_dir(base, "a.mp4", None), base.join("Video"));
+        assert!(same_dir(Path::new("dl"), Path::new("dl")));
+        assert!(!same_dir(Path::new("dl"), Path::new("dl/Video")));
+    }
 
     #[test]
     fn categories() {

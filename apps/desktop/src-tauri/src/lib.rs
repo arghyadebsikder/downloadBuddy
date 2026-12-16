@@ -647,6 +647,9 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let mut cfg = Config::load(&data_dir.join("settings.json"));
             cfg.data_dir = Some(data_dir.clone());
+            // Runs in the tray from sign-in on, like IDM (on by default; Settings turns it off).
+            #[cfg(not(debug_assertions))]
+            system::set_autostart(app.handle(), cfg.start_with_system);
             let (engine, rx) = tauri::async_runtime::block_on(async { Engine::start(cfg.clone()) });
             let cfg = Arc::new(Mutex::new(cfg));
             let ctx = Ctx::new(

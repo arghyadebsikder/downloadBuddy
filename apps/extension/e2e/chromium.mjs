@@ -38,6 +38,8 @@ async function main() {
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker", { timeout: 20000 }));
   if (process.env.DEBUG_SW) sw.on("console", (m) => console.log("  [sw]", m.text()));
   check(sw.url().includes(EXT_ID), `extension loaded with the fixed id ${EXT_ID}`);
+  // These checks drive the browser itself, so turn the download window off (it has its own unit tests).
+  await sw.evaluate(() => chrome.storage.local.get("settings").then((o) => chrome.storage.local.set({ settings: { ...(o.settings ?? {}), askBeforeDownload: false } })));
   const ui = await ctx.newPage();
   const state = async () => { await ui.goto(`chrome-extension://${EXT_ID}/options.html`); await ui.waitForSelector('[data-testid="conn"]'); return ui.textContent('[data-testid="conn"]'); };
   await until(async () => (await state()) === "app-not-running", 20000, "app-not-running").catch(() => {});

@@ -58,6 +58,7 @@ async fn get(args: &[String]) {
     }
     let cfg = Config {
         download_dir: dir.clone(),
+        category_folders: false,
         data_dir: data,
         speed_limit: limit,
         ..Default::default()
@@ -142,6 +143,7 @@ async fn video(args: &[String]) {
     }
     let (h, rx) = Engine::start(Config {
         download_dir: dir.clone(),
+        category_folders: false,
         data_dir: data,
         ..Default::default()
     });

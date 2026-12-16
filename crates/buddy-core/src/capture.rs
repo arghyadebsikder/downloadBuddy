@@ -29,7 +29,7 @@ pub async fn evaluate_capture(
         let c = cfg.lock().unwrap();
         (
             c.download_dir.clone(),
-            c.ask_before_captured,
+            c.ask_before_captured && !rc.confirmed,
             c.capture_min_size,
             c.capture_extensions.clone(),
         )

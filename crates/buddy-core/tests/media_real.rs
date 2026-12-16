@@ -20,6 +20,7 @@ async fn run(mut req: AddRequest, name: Option<&str>) -> (DownloadView, String, 
     let dir = tempfile::tempdir().unwrap();
     let cfg = Config {
         download_dir: dir.path().into(),
+        category_folders: false,
         data_dir: Some(data.clone()),
         ..Default::default()
     };
@@ -98,6 +99,7 @@ async fn page_video_through_yt_dlp() {
     let dir = tempfile::tempdir().unwrap();
     let (h, _rx) = Engine::start(Config {
         download_dir: dir.path().into(),
+        category_folders: false,
         data_dir: Some(data),
         ..Default::default()
     });
@@ -157,6 +159,7 @@ async fn live_recording_through_yt_dlp_can_be_stopped() {
         let dir = tempfile::tempdir().unwrap();
         let (h, mut rx) = Engine::start(Config {
             download_dir: dir.path().into(),
+            category_folders: false,
             data_dir: Some(data.clone()),
             ..Default::default()
         });

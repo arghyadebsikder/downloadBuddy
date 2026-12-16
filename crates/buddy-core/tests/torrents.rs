@@ -72,6 +72,7 @@ async fn downloads_the_picked_files_and_removes_them_on_request() {
     let (_session, torrent, addr) = seeder(seed_dir.path()).await;
     let cfg = Config {
         download_dir: dl.path().into(),
+        category_folders: false,
         data_dir: Some(data.path().into()),
         torrent_dht: false,
         torrent_ratio: 0.0,
@@ -161,6 +162,7 @@ async fn a_finished_torrent_seeds_until_stopped_or_removed() {
     let (_session, torrent, addr) = seeder(seed_dir.path()).await;
     let cfg = Config {
         download_dir: dl.path().into(),
+        category_folders: false,
         data_dir: Some(data.path().into()),
         torrent_dht: false,
         torrent_ratio: 10.0,

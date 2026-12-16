@@ -19,8 +19,9 @@ function Popup() {
   const grab = async (msg: object, label: string, url: string) => {
     setSent("Sending…");
     setFallback("");
-    const ok = await send<boolean>(msg);
-    setSent(ok ? `Sent to Download Buddy${label}` : "Couldn't reach Download Buddy.");
+    const r = await send<{ ok: boolean; label?: string } | boolean>(msg);
+    const ok = typeof r === "object" ? !!r?.ok : !!r;
+    setSent(ok ? (typeof r === "object" && r?.label ? r.label : `Sent to Download Buddy${label}`) : "Couldn't reach Download Buddy.");
     if (!ok && MOBILE) setFallback(url);
   };
   useEffect(() => {

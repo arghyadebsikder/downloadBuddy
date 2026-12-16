@@ -1,0 +1,28 @@
+:root { color-scheme: light dark; font: 13px/1.45 system-ui, "Segoe UI", sans-serif; --accent: #2563eb; }
+body { margin: 0; }
+.d { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-height: 100vh; box-sizing: border-box; }
+h1 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 8px; }
+h1 .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 13px; }
+.field { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; }
+.field > label { color: #8a8f98; }
+.field input[type=text], .field select { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid #8884; border-radius: 6px; background: transparent; color: inherit; }
+.field input[readonly] { opacity: .8; }
+.val { overflow-wrap: anywhere; }
+.muted { color: #8a8f98; }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #16a34a22; color: #16a34a; font-size: 12px; }
+.chip.warn { background: #d9770622; color: #d97706; }
+.thumb { width: 120px; height: 68px; object-fit: cover; border-radius: 6px; background: #8882; flex: none; }
+.vid { display: flex; gap: 12px; align-items: flex-start; }
+.vid .title { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.checking { display: flex; align-items: center; gap: 8px; color: #8a8f98; }
+.spin { width: 14px; height: 14px; border: 2px solid #8884; border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bad { color: #dc2626; }
+.spacer { flex: 1; }
+.buttons { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+button { padding: 7px 14px; border-radius: 8px; border: 1px solid #8884; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+button.link { border: 0; padding: 0; color: var(--accent); }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+label.check { display: flex; gap: 8px; align-items: center; }
