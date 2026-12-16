@@ -31,3 +31,6 @@ cargo run -p uniffi-bindgen -- generate "${CARGO_TARGET_DIR:-target}/aarch64-lin
 # reachable just as well.
 sed -i 's/java\.lang\.ref\.Reference\.reachabilityFence(this)/synchronized(this) {}/' \
   "$main/java/com/downloadbuddy/android/ffi/buddy_ffi.kt"
+
+# The current yt-dlp, for the APK.
+node scripts/fetch-tools.mjs android

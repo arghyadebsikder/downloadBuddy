@@ -31,6 +31,20 @@ jobs:
           # There is no Apple developer certificate: sign for "this build only", which Apple
           # Silicon needs before it will run a program at all.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+      # The installers must carry working copies of the helper programs.
+      - name: Check the packed helper programs
+        shell: bash
+        run: |
+          check() { "$1/yt-dlp$2" --version && "$1/ffmpeg$2" -version | head -n 1 && "$1/deno$2" --version | head -n 1; }
+          case "$RUNNER_OS" in
+            Windows) check target/release/tools .exe ;;
+            macOS) check "target/release/bundle/macos/Download Buddy.app/Contents/Resources/tools" "" ;;
+            Linux)
+              dpkg-deb -x target/release/bundle/deb/*.deb /tmp/deb
+              check "/tmp/deb/usr/lib/Download Buddy/tools" ""
+              (cd /tmp && "$GITHUB_WORKSPACE"/target/release/bundle/appimage/*.AppImage --appimage-extract > /dev/null)
+              check "/tmp/squashfs-root/usr/lib/Download Buddy/tools" "" ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: download-buddy-${{ matrix.name }}

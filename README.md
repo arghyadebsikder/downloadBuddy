@@ -45,7 +45,7 @@ GitHub deletes artifacts after 90 days. To make new ones, press **Run workflow**
 3. If you see "Windows protected your PC", click **More info**, then **Run anyway**. It appears
    because the app has no paid publisher certificate.
 4. Follow the installer, then open **Download Buddy** from the Start menu.
-5. For video sites: open **Settings > Media > Helper programs** and install yt-dlp, FFmpeg and Deno.
+That is all. YouTube and other video sites work right away.
 
 ### 3. macOS
 
@@ -55,9 +55,8 @@ GitHub deletes artifacts after 90 days. To make new ones, press **Run workflow**
 4. Go to **System Settings > Privacy & Security**, scroll down, click **Open Anyway**, and confirm.
 5. If macOS says the app is "damaged", open **Terminal**, run this, then open the app again:
    `xattr -cr "/Applications/Download Buddy.app"`
-6. For video sites, install FFmpeg. First install [Homebrew](https://brew.sh), then run
-   `brew install ffmpeg` in Terminal. Then in the app open **Settings > Media > Helper programs**
-   and install yt-dlp and Deno.
+
+That is all. YouTube and other video sites work right away.
 
 ### 4. Linux
 
@@ -67,14 +66,12 @@ Open a terminal in the folder that holds the file, then run the lines for your s
 
 ```bash
 sudo apt install "./Download Buddy_0.5.1_amd64.deb"
-sudo apt install ffmpeg
 ```
 
 **Fedora** (on openSUSE use `zypper` instead of `dnf`)
 
 ```bash
 sudo dnf install "./Download Buddy-0.5.1-1.x86_64.rpm"
-sudo dnf install ffmpeg-free
 ```
 
 **AppImage** (no installing)
@@ -85,8 +82,7 @@ chmod +x "Download Buddy_0.5.1_amd64.AppImage"
 ```
 
 If the AppImage does not start, install FUSE 2 (`sudo apt install libfuse2`, or `libfuse2t64` on
-Ubuntu 24.04 and newer). Install FFmpeg with your package manager too. Then in the app open
-**Settings > Media > Helper programs** and install yt-dlp and Deno.
+Ubuntu 24.04 and newer).
 
 The installers need Ubuntu 22.04, Debian 12 or an equally new system.
 
@@ -97,10 +93,11 @@ The installers need Ubuntu 22.04, Debian 12 or an equally new system.
 3. If asked, tap **Settings**, turn on **Allow from this source**, go back and tap **Install**.
 4. If Play Protect warns you, tap **More details**, then **Install anyway**.
 5. Open the app and allow notifications.
-6. Before your first video: open the app's **Settings** (gear icon) and tap **Update yt-dlp now**.
-   Do this again whenever a YouTube download fails (for example with error 403).
 
-yt-dlp, FFmpeg and the other helpers are already inside the Android app.
+That is all. If a YouTube download ever fails (for example with error 403), open **Settings**
+(gear icon), tap **Update yt-dlp now**, and add the link again.
+
+Every installer already carries yt-dlp, FFmpeg and the other helpers. Nothing else to install.
 
 ### 6. Browser extension: Chrome, Edge, Brave
 
@@ -163,8 +160,8 @@ developer signature, so on first start open it from System Settings > Privacy & 
 
 ## Video sites and streams
 
-The app uses yt-dlp, FFmpeg and Deno for video pages. Install them from Settings > Media > Helper
-programs. On macOS and Linux, install FFmpeg with Homebrew or your package manager. DRM-protected video
+The app uses yt-dlp, FFmpeg and Deno for video pages. The installers include them, and yt-dlp is
+kept up to date automatically. DRM-protected video
 is refused.
 
 ### YouTube

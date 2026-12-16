@@ -98,10 +98,21 @@ class Gateway(private val context: Context) : MediaGateway {
     companion object {
         /** Unpacks Python and FFmpeg (slow on the first start). Call off the main thread. */
         fun create(context: Context): Gateway? = runCatching {
+            dropStaleYtdlp(context)
             YoutubeDL.getInstance().init(context)
             FFmpeg.getInstance().init(context)
             Gateway(context)
         }.onFailure { Log.e("buddy", "yt-dlp is not available", it) }.getOrNull()
+
+        // The library keeps the first yt-dlp it unpacked. After an app update, unpack the newer
+        // one the new app carries.
+        private fun dropStaleYtdlp(context: Context) {
+            val prefs = context.getSharedPreferences("bundled", Context.MODE_PRIVATE)
+            val installed = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+            if (prefs.getLong("ytdlp", 0) == installed) return
+            File(context.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
+            prefs.edit().putLong("ytdlp", installed).apply()
+        }
 
         // Where the library keeps FFmpeg (the engine joins stream tracks with it).
         fun ffmpegPath(context: Context) = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").path

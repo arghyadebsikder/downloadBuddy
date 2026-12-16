@@ -23,3 +23,5 @@ dist
 *.jks
 *.keystore
 /release
+# Fetched by scripts/fetch-tools.mjs
+/apps/android/app/src/main/res/raw/ytdlp

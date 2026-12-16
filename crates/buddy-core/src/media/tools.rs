@@ -1,6 +1,6 @@
 //! The helper programs: yt-dlp (sites), FFmpeg (joining) and Deno (some sites' signatures).
-//! They are downloaded on request into `<data>/tools`, and each file is checked against the
-//! SHA-256 list the publisher puts next to the release before it is used.
+//! The installers carry them in a `tools` folder next to the app. Newer copies are downloaded into
+//! `<data>/tools`, each checked against the SHA-256 list the publisher puts next to the release.
 use crate::error::{BuddyError, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -94,13 +94,38 @@ pub fn tools_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("tools")
 }
 
-/// The installed program: ours first, then one found on the PATH.
+/// The folders an installer may have put the tools in, for a program at `exe`.
+fn bundled_dirs(exe: &Path) -> Vec<PathBuf> {
+    let Some(dir) = exe.parent() else {
+        return vec![];
+    };
+    vec![
+        dir.join("tools"),                       // Windows
+        dir.join("../Resources/tools"),          // macOS app bundle
+        dir.join("../lib/Download Buddy/tools"), // deb, rpm and AppImage
+    ]
+}
+
+/// The copy that came with the app.
+fn bundled(t: Tool) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    bundled_dirs(&exe)
+        .into_iter()
+        .map(|d| d.join(t.exe()))
+        .find(|p| p.is_file())
+}
+
+/// The installed program: a downloaded update first, then the one that came with the app, then
+/// one found on the PATH.
 pub fn find(data_dir: Option<&Path>, t: Tool) -> Option<PathBuf> {
     if let Some(d) = data_dir {
         let p = tools_dir(d).join(t.exe());
         if p.is_file() {
             return Some(p);
         }
+    }
+    if let Some(p) = bundled(t) {
+        return Some(p);
     }
     let path = std::env::var_os("PATH")?;
     // A Mac app opened from Finder gets a PATH without Homebrew's folders.
@@ -156,8 +181,11 @@ pub async fn status(data_dir: Option<&Path>) -> Vec<ToolStatus> {
     let mut v = vec![];
     for t in ALL {
         let path = find(data_dir, t);
-        let managed =
-            data_dir.is_some_and(|d| path.as_deref().is_some_and(|p| p.starts_with(tools_dir(d))));
+        // Ours to update: a downloaded copy, or the one that came with the app.
+        let managed = data_dir.is_some_and(|d| {
+            path.as_deref()
+                .is_some_and(|p| p.starts_with(tools_dir(d)) || Some(p) == bundled(t).as_deref())
+        });
         let version = match &path {
             Some(p) => version(p, t).await,
             None => None,
@@ -350,6 +378,14 @@ fn unzip(zip: &Path, dir: &Path, entries: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
+fn older_than_a_week(p: &Path) -> bool {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() > 7 * 86400)
+}
+
 /// yt-dlp changes often; a managed copy older than a week is replaced.
 pub fn update_due(data_dir: &Path, t: Tool) -> bool {
     let state = tools_dir(data_dir).join("state.json");
@@ -359,7 +395,8 @@ pub fn update_due(data_dir: &Path, t: Tool) -> bool {
         .and_then(|v| v.get(t.name())?.as_i64());
     match when {
         Some(w) => crate::types::now_secs() - w > 7 * 86400,
-        None => false, // not ours: leave it alone
+        // Never downloaded: the copy that came with the app ages too. Others are left alone.
+        None => bundled(t).is_some_and(|p| older_than_a_week(&p)),
     }
 }
 
@@ -387,6 +424,13 @@ mod tests {
         );
         assert_eq!(checksum_for(&ps, "deno.zip"), Some(h));
         assert_eq!(checksum_for(&ps, "other.zip"), None);
+    }
+
+    #[test]
+    fn looks_where_the_installers_put_the_tools() {
+        let dirs = bundled_dirs(Path::new("/opt/app/bin/download-buddy"));
+        assert!(dirs.contains(&PathBuf::from("/opt/app/bin/tools")));
+        assert!(dirs.contains(&PathBuf::from("/opt/app/bin/../Resources/tools")));
     }
 
     #[test]

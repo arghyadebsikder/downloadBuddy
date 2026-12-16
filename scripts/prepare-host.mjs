@@ -14,3 +14,5 @@ const dest = path.join(root, "apps/desktop/src-tauri/binaries");
 fs.mkdirSync(dest, { recursive: true });
 fs.copyFileSync(path.join(root, "target/release", `buddy-host${ext}`), path.join(dest, `buddy-host-${triple}${ext}`));
 console.log(`buddy-host ready for bundling (${triple})`);
+// The video helper programs go inside the installer too.
+execFileSync(process.execPath, [path.join(root, "scripts/fetch-tools.mjs")], { stdio: "inherit" });
