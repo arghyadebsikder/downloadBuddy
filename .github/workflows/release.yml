@@ -12,8 +12,8 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, name: windows, bundles: nsis }
-          - { os: macos-latest, name: macos-apple-silicon, bundles: dmg }
-          - { os: macos-15-intel, name: macos-intel, bundles: dmg }
+          - { os: macos-latest, name: macos-apple-silicon, bundles: "app,dmg" }
+          - { os: macos-15-intel, name: macos-intel, bundles: "app,dmg" }
           - { os: ubuntu-22.04, name: linux, bundles: "deb,rpm,appimage" }
     runs-on: ${{ matrix.os }}
     steps:
@@ -25,8 +25,14 @@ jobs:
         with: { node-version: 22, cache: pnpm, cache-dependency-path: apps/desktop/pnpm-lock.yaml }
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils
-      - run: pnpm install && pnpm bundle --bundles ${{ matrix.bundles }}
+      # The last lines of a failed build are shown on the run's page.
+      - name: Build the installers
+        shell: bash
         working-directory: apps/desktop
+        run: |
+          pnpm install
+          pnpm bundle --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/bundle.log" ||
+            { echo "::error::$(tail -n 15 "$RUNNER_TEMP/bundle.log" | awk '{printf "%s%%0A", $0}')"; exit 1; }
         env:
           # There is no Apple developer certificate: sign for "this build only", which Apple
           # Silicon needs before it will run a program at all.
@@ -35,7 +41,12 @@ jobs:
       - name: Check the packed helper programs
         shell: bash
         run: |
-          check() { "$1/yt-dlp$2" --version && "$1/ffmpeg$2" -version | head -n 1 && "$1/deno$2" --version | head -n 1; }
+          # No `| head`: closing the pipe early fails the step although the program works.
+          run() {
+            out=$("$@" 2>&1) || { echo "::error::$* failed: $(echo "$out" | tail -n 3 | tr '\n' ' ')"; exit 1; }
+            echo "$out" | sed -n 1p
+          }
+          check() { run "$1/yt-dlp$2" --version; run "$1/ffmpeg$2" -version; run "$1/deno$2" --version; }
           case "$RUNNER_OS" in
             Windows) check target/release/tools .exe ;;
             macOS) check "target/release/bundle/macos/Download Buddy.app/Contents/Resources/tools" "" ;;
