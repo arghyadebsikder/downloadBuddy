@@ -118,10 +118,15 @@ async fn downloads_the_picked_files_and_removes_them_on_request() {
         std::fs::read(got.join("one.bin")).unwrap(),
         bytes(1, 700_000)
     );
-    let two = std::fs::metadata(got.join("two.bin"))
-        .map(|m| m.len())
-        .unwrap_or(0);
-    assert!(two < 300_000, "the file that wasn't picked was downloaded");
+    // The piece that straddles both files is fetched whole, so a bit of two.bin may be written. Its
+    // order in the torrent follows the folder listing, which differs between systems: written at the
+    // end, that bit makes the file look full length. So compare what is in it, not its size.
+    let two = std::fs::read(got.join("two.bin")).unwrap_or_default();
+    assert_ne!(
+        two,
+        bytes(2, 300_000),
+        "the file that wasn't picked was downloaded"
+    );
 
     h.remove(vec![id], true).unwrap();
     let _ = h.list().await;
