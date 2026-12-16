@@ -39,7 +39,7 @@ private val darkStatus = Status(
 )
 
 private fun scheme(dark: Boolean) = run {
-    val accent = Color(if (dark) 0xFF818CF8 else 0xFF4F46E5)
+    val accent = Color(if (dark) 0xFF60A5FA else 0xFF2563EB)
     val onAccent = Color(if (dark) 0xFF0B1020 else 0xFFFFFFFF)
     val bg = Color(if (dark) 0xFF0B1020 else 0xFFFFFFFF)
     val surface = Color(if (dark) 0xFF131A2E else 0xFFF8FAFC)
@@ -47,8 +47,8 @@ private fun scheme(dark: Boolean) = run {
     val text = Color(if (dark) 0xFFE2E8F0 else 0xFF0F172A)
     val muted = Color(if (dark) 0xFF94A3B8 else 0xFF64748B)
     val border = Color(if (dark) 0xFF24304A else 0xFFE2E8F0)
-    val tint = Color(if (dark) 0xFF312E81 else 0xFFE0E7FF)
-    val onTint = Color(if (dark) 0xFFE0E7FF else 0xFF312E81)
+    val tint = Color(if (dark) 0xFF1E3A8A else 0xFFDBEAFE)
+    val onTint = Color(if (dark) 0xFFDBEAFE else 0xFF1E3A8A)
     val error = if (dark) darkStatus.error else lightStatus.error
     // Every container is set, or Material's default purple shows through in sheets and chips.
     (if (dark) darkColorScheme() else lightColorScheme()).copy(

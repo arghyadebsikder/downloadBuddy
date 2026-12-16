@@ -831,6 +831,13 @@ fn recording(work: &Path) -> Option<(PathBuf, u64)> {
 }
 
 async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(String, u64)>> {
+    // Without it yt-dlp leaves the picture and the sound as two files and can't make MP3.
+    if j.tools.ffmpeg.is_none() && j.tools.backend.is_none() {
+        return Err(BuddyError::Coded(
+            "E_TOOLS_MISSING".into(),
+            "This needs FFmpeg. Install it in Settings > Media, then press Retry.".into(),
+        ));
+    }
     let Some(file) = fetch(j, cancel).await? else {
         return Ok(None);
     };

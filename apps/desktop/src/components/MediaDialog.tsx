@@ -75,8 +75,8 @@ export function MediaDialog({ init, onClose, onDirect }: Props) {
   } else if (res.kind === "toolsMissing") {
     title = "One-time setup";
     body = (<>
-      <p className="muted" style={{ margin: 0 }}>To download from video sites, Download Buddy needs a helper program. It is downloaded once and checked before use.</p>
-      <ToolsPanel need="yt-dlp" onChanged={(t) => t.find((x) => x.tool === "yt-dlp")?.installed && resolve()} />
+      <p className="muted" style={{ margin: 0 }}>To download from video sites, Download Buddy needs helper programs. They are downloaded once and checked before use.</p>
+      <ToolsPanel need={res.tool} onChanged={(t) => t.every((x) => x.installed || !x.downloadable) && resolve()} />
     </>);
   } else if (res.kind === "protected") {
     body = <div className="info bad" data-testid="protected"><Lock size={16} />This video is protected by DRM. Download Buddy can't save protected videos.</div>;

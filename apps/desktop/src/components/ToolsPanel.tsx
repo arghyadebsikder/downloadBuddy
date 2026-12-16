@@ -27,6 +27,8 @@ export function ToolsPanel({ onChanged, need }: { onChanged?(t: ToolStatus[]): v
     try { const next = await api.toolsInstall(t); setTools(next); onChanged?.(next); } catch (e) { setErr(errText(e)); }
     setBusy(null); setProg(null);
   };
+  const missing = tools?.filter((t) => !t.installed && t.downloadable) ?? [];
+  const installAll = async () => { for (const t of missing) await install(t.tool); };
   return (
     <div className="tools">
       {tools == null && <span className="muted">Checking…</span>}
@@ -50,6 +52,7 @@ export function ToolsPanel({ onChanged, need }: { onChanged?(t: ToolStatus[]): v
           {!t.installed && !t.downloadable && <span className="help">Install it with your package manager.</span>}
         </div>
       ))}
+      {missing.length > 1 && <Button variant="primary" icon={<Download size={14} />} disabled={busy != null} onClick={installAll}>Install all</Button>}
       <span className="help">Each download is checked against the publisher's SHA-256 checksum before it is used.</span>
       {err && <div className="info bad">{err}</div>}
     </div>

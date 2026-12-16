@@ -81,6 +81,20 @@ pub async fn resolve(
             tool: "yt-dlp".into(),
         });
     };
+    // Without FFmpeg the picture and the sound can't be joined, and without Deno YouTube hides
+    // most of its formats. (A media backend brings its own.)
+    if tools.backend.is_none() {
+        let missing = if tools.ffmpeg.is_none() {
+            Some("ffmpeg")
+        } else if tools.deno.is_none() && is_youtube(url) {
+            Some("deno")
+        } else {
+            None
+        };
+        if let Some(tool) = missing {
+            return Ok(Resolution::ToolsMissing { tool: tool.into() });
+        }
+    }
     let cookie = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
@@ -201,6 +215,17 @@ pub fn err_tools(tool: &str) -> BuddyError {
         "E_TOOLS_MISSING".into(),
         format!("{tool} isn't installed yet. Install it from the setup dialog."),
     )
+}
+
+fn is_youtube(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(String::from))
+        .is_some_and(|h| {
+            ["youtube.com", "youtu.be", "youtube-nocookie.com"]
+                .iter()
+                .any(|d| h == *d || h.ends_with(&format!(".{d}")))
+        })
 }
 
 #[cfg(test)]

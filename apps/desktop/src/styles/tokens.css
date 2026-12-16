@@ -1,5 +1,5 @@
 :root {
-  --accent: #4f46e5;
+  --accent: #2563eb;
   --accent-text: #ffffff;
   --bg: #ffffff;
   --surface: #f8fafc;
@@ -18,7 +18,7 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --accent: #818cf8;
+  --accent: #60a5fa;
   --accent-text: #0b1020;
   --bg: #0b1020;
   --surface: #131a2e;
@@ -36,7 +36,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --accent: #818cf8;
+    --accent: #60a5fa;
     --accent-text: #0b1020;
     --bg: #0b1020;
     --surface: #131a2e;
