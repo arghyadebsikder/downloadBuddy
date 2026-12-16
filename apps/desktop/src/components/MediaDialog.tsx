@@ -3,21 +3,12 @@ import { useEffect, useMemo, useState } from "react";
 import { api, errText } from "../api";
 import { formatSize } from "../format";
 import { useDownloads } from "../store";
-import type { FormatInfo, MediaInfo, MediaInit, MediaSpec, Preset, Resolution, StreamInfo } from "../types";
+import { CHOICES, LABEL, isAudio, pickPreset, qualityLabel, qualityList } from "../media";
+import type { FormatInfo, MediaInfo, MediaInit, MediaSpec, Preset, Quality, Resolution, StreamInfo } from "../types";
 import { Button, Dialog } from "./ui";
 import { ToolsPanel } from "./ToolsPanel";
 
 const duration = (s: number | null) => (s == null ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`);
-const LABEL: Record<Preset, string> = { best: "Best quality", p1080: "1080p", p720: "720p", p480: "480p", audioMp3: "Audio only (MP3)", audioM4a: "Audio only (M4A)" };
-const HEIGHT: Partial<Record<Preset, number>> = { p1080: 1080, p720: 720, p480: 480 };
-
-/** Which quality presets make sense for videos up to `max` pixels tall. */
-const presetsFor = (heights: number[], audio: boolean): Preset[] => {
-  const max = heights[0] ?? 0;
-  const v: Preset[] = ["best", ...((["p1080", "p720", "p480"] as Preset[]).filter((p) => (HEIGHT[p] ?? 0) < max))];
-  return audio ? [...v, "audioMp3", "audioM4a"] : v;
-};
-
 interface Props {
   init: MediaInit;
   onClose(): void;
@@ -98,7 +89,7 @@ export function MediaDialog({ init, onClose, onDirect }: Props) {
   } else if (res.kind === "playlist") {
     title = "Download playlist";
     const all = picked.size === res.entries.length;
-    const presets = presetsFor([2160], true);
+    const presets = CHOICES;
     body = (<>
       <div className="field"><label>{res.title} · {res.entries.length} videos</label>
         <div className="field check"><label><input type="checkbox" checked={all} onChange={(e) => setPicked(new Set(e.target.checked ? res.entries.map((x) => x.url) : []))} /> Select all</label></div>
@@ -139,8 +130,11 @@ export function MediaDialog({ init, onClose, onDirect }: Props) {
     </>);
   } else {
     const m: MediaInfo = res;
-    const presets = presetsFor(m.heights, m.hasAudio);
-    const shown = presets.includes(preset) ? preset : "best";
+    const list = qualityList(m);
+    const shown = pickPreset(preset, list);
+    const row = (q: Quality) => (
+      <label key={q.preset} className="radio"><input type="radio" name="q" checked={!formatId && shown === q.preset} onChange={() => { setFormatId(null); setPreset(q.preset); }} /> {qualityLabel(q)}{q.size ? <span className="muted size">≈ {formatSize(q.size)}</span> : null}</label>
+    );
     title = m.live ? "Record live video" : "Download video";
     body = (<>
       <div className="mhead">
@@ -149,9 +143,9 @@ export function MediaDialog({ init, onClose, onDirect }: Props) {
       </div>
       <div className="field" role="radiogroup" aria-label="Quality">
         <label>Quality</label>
-        {presets.map((p) => (
-          <label key={p} className="radio"><input type="radio" name="q" checked={!formatId && shown === p} onChange={() => { setFormatId(null); setPreset(p); }} /> {p === "best" && m.heights[0] ? `Best quality (${m.heights[0]}p)` : LABEL[p]}</label>
-        ))}
+        {list.filter((q) => !isAudio(q.preset)).map(row)}
+        {list.some((q) => isAudio(q.preset)) && <label className="subhead">Audio only</label>}
+        {list.filter((q) => isAudio(q.preset)).map(row)}
       </div>
       {m.subtitles.length > 0 && <div className="field check"><label><input type="checkbox" checked={subs} onChange={(e) => setSubs(e.target.checked)} /> Include subtitles ({m.subtitles.slice(0, 4).join(", ")})</label></div>}
       <details>
@@ -168,7 +162,7 @@ export function MediaDialog({ init, onClose, onDirect }: Props) {
     </>);
     actions = (<>
       <Button onClick={onClose}>Cancel</Button>
-      <Button variant="primary" loading={busy} onClick={() => run(() => api.mediaAdd(m.url || url, specOf(m.title, m.thumbnail, m.live), opts), m.live ? "Recording started." : `Downloading ${m.title}`)}>{m.live ? "Record live" : "Download"}</Button>
+      <Button variant="primary" loading={busy} onClick={() => run(() => api.mediaAdd(m.url || url, { ...specOf(m.title, m.thumbnail, m.live), preset: shown }, opts), m.live ? "Recording started." : `Downloading ${m.title}`)}>{m.live ? "Record live" : "Download"}</Button>
     </>);
   }
   void setUrl;

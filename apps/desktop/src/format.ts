@@ -35,6 +35,20 @@ export const percent = (done: number, size: number | null) =>
 
 export const isLink = (s: string) => /^https?:\/\/\S+$/i.test(s.trim());
 
+/**
+ * A link to a YouTube video, short, live stream, playlist or channel (youtube.com, m., music.,
+ * youtu.be, youtube-nocookie.com). These are never files: the video dialog opens straight away.
+ */
+export function isYouTube(s: string): boolean {
+  let u: URL;
+  try { u = new URL(s.trim()); } catch { return false; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+  const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, "");
+  if (host === "youtu.be") return u.pathname.length > 1;
+  if (host !== "youtube.com" && host !== "youtube-nocookie.com") return false;
+  return /^\/(watch|shorts\/|live\/|embed\/|v\/|playlist|@|channel\/|c\/|user\/)/.test(u.pathname);
+}
+
 /** A magnet link, or a link or path ending in .torrent. */
 export const isTorrent = (s: string) => /^magnet:\?\S+$/i.test(s.trim()) || /\.torrent(\?\S*)?$/i.test(s.trim());
 

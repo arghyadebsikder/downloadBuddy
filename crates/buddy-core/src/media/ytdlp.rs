@@ -74,6 +74,27 @@ pub struct FormatInfo {
     pub tbr: Option<f64>,
     pub size: Option<u64>,
     pub note: String,
+    /// Sound channels (2 = stereo, 6 = 5.1).
+    #[serde(default)]
+    pub channels: Option<u32>,
+    /// The shorter side of the picture (yt-dlp's `res`): 1080 for 1920x1080 and for a vertical
+    /// 1080x1920. None when there is no picture. Sites often name no codec for a picture format.
+    #[serde(default)]
+    pub res: Option<u32>,
+    /// The site says this format has no sound.
+    #[serde(default)]
+    pub silent: bool,
+}
+
+/// One line of the quality list: a resolution or an audio format, and about how big it will be.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Quality {
+    pub preset: Preset,
+    /// The picture height it gives (None for audio).
+    pub height: Option<u32>,
+    /// About how many bytes the download will be, when the site says.
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -89,6 +110,10 @@ pub struct MediaInfo {
     /// Picture heights on offer, tallest first.
     pub heights: Vec<u32>,
     pub has_audio: bool,
+    /// What the quality list offers: the best picture, each smaller resolution the video has,
+    /// then the audio choices.
+    #[serde(default)]
+    pub qualities: Vec<Quality>,
     /// Subtitle languages uploaded by the author.
     pub subtitles: Vec<String>,
     pub url: String,
@@ -126,6 +151,122 @@ fn s(v: &Value, k: &str) -> Option<String> {
 
 fn codec(v: &Value, k: &str) -> Option<String> {
     s(v, k).filter(|c| c != "none")
+}
+
+fn blank(c: &Option<String>) -> bool {
+    c.as_deref().map_or(true, str::is_empty)
+}
+
+/// How yt-dlp ranks codecs under `Preset::sort`: H.264 first, and when there is none (1440p and
+/// 4K on YouTube) VP9 before AV1, which it measures to do.
+fn vcodec_rank(c: &str) -> u8 {
+    let c = c.to_ascii_lowercase();
+    if c.starts_with("avc") || c.starts_with("h264") {
+        0
+    } else if c.starts_with("vp9") || c.starts_with("vp09") {
+        1
+    } else if c.starts_with("av01") || c.starts_with("av1") {
+        2
+    } else if c.starts_with("hev") || c.starts_with("hvc") || c.starts_with("h265") {
+        3
+    } else {
+        4
+    }
+}
+
+fn estimate(f: &FormatInfo, duration: Option<f64>) -> Option<u64> {
+    f.size
+        .or_else(|| Some((f.tbr? * 1000.0 / 8.0 * duration?) as u64))
+}
+
+/// The quality list. Each picture's shorter side is rounded up to the step people know (a 1920x804
+/// film and a vertical 1080x1920 video are both "1080p"), and its size is that of the format the download will take: H.264 if there is one,
+/// plus the sound track that goes with it.
+pub fn qualities(formats: &[FormatInfo], duration: Option<f64>) -> Vec<Quality> {
+    let mut sounds: Vec<&FormatInfo> = formats
+        .iter()
+        .filter(|f| f.res.is_none() && blank(&f.vcodec) && !blank(&f.acodec))
+        .collect();
+    let stereo: Vec<&FormatInfo> = sounds
+        .iter()
+        .copied()
+        .filter(|f| f.channels.map_or(true, |c| c <= 2))
+        .collect();
+    if !stereo.is_empty() {
+        sounds = stereo;
+    }
+    // AAC (m4a) first, then the biggest.
+    let best_sound = |m4a_only: bool| {
+        sounds
+            .iter()
+            .copied()
+            .filter(|f| !m4a_only || f.ext == "m4a")
+            .max_by_key(|f| (f.ext == "m4a", (f.tbr.unwrap_or(0.0) * 100.0) as i64))
+    };
+    let sound_size = best_sound(false).and_then(|f| estimate(f, duration));
+
+    let mut steps: std::collections::BTreeMap<u32, Vec<&FormatInfo>> = Default::default();
+    for f in formats {
+        if let Some(r) = f.res {
+            steps.entry(Preset::step_for(r)).or_default().push(f);
+        }
+    }
+    let mut out = vec![];
+    for (i, (step, fs)) in steps.iter().rev().enumerate() {
+        // Formats that give no size are the ones only paying members get: leave them out.
+        let sized: Vec<&FormatInfo> = fs.iter().copied().filter(|f| f.size.is_some()).collect();
+        let pool = if sized.is_empty() { fs.clone() } else { sized };
+        let pick = pool.into_iter().min_by_key(|f| {
+            (
+                std::cmp::Reverse(f.res),
+                vcodec_rank(f.vcodec.as_deref().unwrap_or("")),
+                std::cmp::Reverse((f.fps.unwrap_or(0.0) * 10.0) as i64),
+                std::cmp::Reverse((f.tbr.unwrap_or(0.0) * 100.0) as i64),
+            )
+        });
+        let size = pick.and_then(|f| {
+            let video = estimate(f, duration)?;
+            Some(
+                video
+                    + if blank(&f.acodec) {
+                        sound_size.unwrap_or(0)
+                    } else {
+                        0
+                    },
+            )
+        });
+        out.push(Quality {
+            preset: if i == 0 {
+                Preset::Best
+            } else {
+                Preset::from_step(*step).unwrap_or(Preset::Best)
+            },
+            height: Some(*step),
+            size,
+        });
+    }
+    // Sites that don't say how tall the picture is still have a best one.
+    if out.is_empty() && formats.iter().any(|f| !blank(&f.vcodec)) {
+        out.push(Quality {
+            preset: Preset::Best,
+            height: None,
+            size: None,
+        });
+    }
+    if formats.iter().any(|f| !f.silent) {
+        out.push(Quality {
+            preset: Preset::AudioM4a,
+            height: None,
+            size: best_sound(true).and_then(|f| estimate(f, duration)),
+        });
+        // The MP3 is encoded at "best" (VBR 0): measured 240 kbit/s whatever the source.
+        out.push(Quality {
+            preset: Preset::AudioMp3,
+            height: None,
+            size: duration.map(|d| (d * 30_000.0) as u64),
+        });
+    }
+    out
 }
 
 pub fn parse_info(v: &Value, page_url: &str) -> Result<Parsed> {
@@ -167,7 +308,14 @@ pub fn parse_info(v: &Value, page_url: &str) -> Result<Parsed> {
         if ext == "mhtml" {
             continue; // storyboards
         }
+        let side = |k: &str| f.get(k).and_then(Value::as_u64).filter(|n| *n > 0);
+        let res = match (side("width"), side("height")) {
+            (Some(w), Some(h)) => Some(w.min(h) as u32),
+            (w, h) => h.or(w).map(|n| n as u32),
+        };
         formats.push(FormatInfo {
+            res: res.filter(|_| f.get("vcodec").and_then(Value::as_str) != Some("none")),
+            silent: f.get("acodec").and_then(Value::as_str) == Some("none"),
             id,
             ext,
             height: f.get("height").and_then(Value::as_u64).map(|h| h as u32),
@@ -181,6 +329,10 @@ pub fn parse_info(v: &Value, page_url: &str) -> Result<Parsed> {
                 .and_then(Value::as_f64)
                 .map(|x| x as u64),
             note: s(f, "format_note").unwrap_or_default(),
+            channels: f
+                .get("audio_channels")
+                .and_then(Value::as_u64)
+                .map(|c| c as u32),
         });
     }
     let drm = !v
@@ -192,10 +344,12 @@ pub fn parse_info(v: &Value, page_url: &str) -> Result<Parsed> {
             .unwrap()
             .iter()
             .all(|f| f.get("has_drm").and_then(Value::as_bool) == Some(true));
-    let mut heights: Vec<u32> = formats.iter().filter_map(|f| f.height).collect();
+    let mut heights: Vec<u32> = formats.iter().filter_map(|f| f.res).collect();
     heights.sort_unstable_by(|a, b| b.cmp(a));
     heights.dedup();
-    let has_audio = formats.iter().any(|f| f.acodec.is_some());
+    let has_audio = formats.iter().any(|f| !f.silent);
+    let duration = v.get("duration").and_then(Value::as_f64);
+    let qualities = qualities(&formats, duration);
     let subtitles = v
         .get("subtitles")
         .and_then(Value::as_object)
@@ -209,12 +363,13 @@ pub fn parse_info(v: &Value, page_url: &str) -> Result<Parsed> {
         id: s(v, "id").unwrap_or_default(),
         title: s(v, "title").unwrap_or_else(|| "video".into()),
         uploader: s(v, "uploader").or_else(|| s(v, "channel")),
-        duration: v.get("duration").and_then(Value::as_f64),
+        duration,
         thumbnail: s(v, "thumbnail"),
         live: v.get("is_live").and_then(Value::as_bool).unwrap_or(false),
         formats,
         heights,
         has_audio,
+        qualities,
         subtitles,
         url: s(v, "webpage_url").unwrap_or_else(|| page_url.into()),
         drm,
@@ -472,11 +627,20 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
     // extra audio when the format already has its own.
     let selector = match &j.spec.format_id {
         Some(id) if id.contains('+') => id.clone(),
-        Some(id) => format!("{id}+ba/{id}"),
+        Some(id) => format!("{id}+ba[audio_channels<=?2]/{id}+ba/{id}"),
         None if j.spec.live => j.spec.preset.live_selector(),
-        None => j.spec.preset.selector().into(),
+        None => j.spec.preset.selector(),
     };
     a.extend(["-f".into(), selector]);
+    // Among the formats the selector allows, take the resolution asked for, then the codecs every
+    // player can play. A format picked by hand still gets a sound track that plays in an MP4.
+    let sort = match &j.spec.format_id {
+        Some(_) => Some("acodec:aac".to_string()),
+        None => j.spec.preset.sort(),
+    };
+    if let Some(sort) = sort {
+        a.extend(["-S".into(), sort]);
+    }
     let audio = j
         .spec
         .preset
@@ -942,7 +1106,10 @@ mod tests {
         let n = a.len();
         assert_eq!(a[n - 2], "--");
         assert_eq!(a[n - 1], "https://site/watch?v=1; rm -rf /");
-        assert!(a.contains(&"bv*[height<=720]+ba/b[height<=720]/b".to_string()));
+        assert!(a.contains(&Preset::P720.selector()));
+        assert!(a
+            .windows(2)
+            .any(|w| w == ["-S", "res:720,vcodec:h264,acodec:aac"]));
         assert!(a.contains(&"My video.%(ext)s".to_string()));
         assert!(a.contains(&"--embed-subs".to_string()));
         assert!(a.contains(&"--referer".to_string()));
@@ -950,7 +1117,9 @@ mod tests {
 
         let mut job = job;
         job.spec.format_id = Some("396".into());
-        assert!(download_args(&job, None).contains(&"396+ba/396".to_string()));
+        let picked = download_args(&job, None);
+        assert!(picked.contains(&"396+ba[audio_channels<=?2]/396+ba/396".to_string()));
+        assert!(picked.windows(2).any(|w| w == ["-S", "acodec:aac"])); // the exact format they chose
 
         job.spec.format_id = None;
         job.spec.live = true;
@@ -961,5 +1130,228 @@ mod tests {
         assert!(!a
             .iter()
             .any(|x| x == "--embed-subs" || x == "--merge-output-format"));
+    }
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The shape of a real YouTube answer (trimmed): several codecs per height, a 5.1 sound
+    /// track, a format with no codecs, and a "premium" 1080p with no size.
+    fn youtube() -> Value {
+        json!({"id":"aqz","title":"Big Buck Bunny","duration":635.0,"formats":[
+          {"format_id":"139","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":48.8,"filesize":3871021,"audio_channels":2},
+          {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","tbr":128.7,"filesize":10206682,"audio_channels":2},
+          {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","tbr":129.5,"filesize":10271496,"audio_channels":2},
+          {"format_id":"258","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","tbr":387.9,"filesize":30767611,"audio_channels":6},
+          {"format_id":"773","ext":"m4a","vcodec":"","acodec":"","tbr":336.7,"filesize":26687260},
+          {"format_id":"160","ext":"mp4","height":144,"fps":30,"vcodec":"avc1.4d400c","acodec":"none","tbr":57.2,"filesize":4541422},
+          {"format_id":"136","ext":"mp4","height":720,"fps":30,"vcodec":"avc1.4d401f","acodec":"none","tbr":1195.4,"filesize":94822632},
+          {"format_id":"298","ext":"mp4","height":720,"fps":60,"vcodec":"avc1.64002a","acodec":"none","tbr":2016.9,"filesize":159981757},
+          {"format_id":"299","ext":"mp4","height":1080,"fps":60,"vcodec":"avc1.64002a","acodec":"none","tbr":3557.8,"filesize":282209171},
+          {"format_id":"312","ext":"mp4","height":1080,"fps":60,"vcodec":"avc1.640032","acodec":"none","tbr":7206.1},
+          {"format_id":"399","ext":"mp4","height":1080,"fps":60,"vcodec":"av01.0.12M.08","acodec":"none","tbr":1713.4,"filesize":135906768},
+          {"format_id":"315","ext":"webm","height":2160,"fps":60,"vcodec":"vp9","acodec":"none","tbr":18517.9,"filesize":1468852876},
+          {"format_id":"401","ext":"mp4","height":2160,"fps":60,"vcodec":"av01.0.13M.08","acodec":"none","tbr":8844.4,"filesize":701544095},
+          {"format_id":"sb0","ext":"mhtml","height":90,"vcodec":"none","acodec":"none"}
+        ]})
+    }
+
+    fn media(v: &Value) -> MediaInfo {
+        match parse_info(v, "https://www.youtube.com/watch?v=aqz").unwrap() {
+            Parsed::Media(m) => m,
+            _ => panic!("not a video"),
+        }
+    }
+
+    #[test]
+    fn youtube_lists_every_resolution_with_the_size_that_will_be_downloaded() {
+        let m = media(&youtube());
+        let got: Vec<(Preset, Option<u32>)> =
+            m.qualities.iter().map(|q| (q.preset, q.height)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (Preset::Best, Some(2160)),
+                (Preset::P1080, Some(1080)),
+                (Preset::P720, Some(720)),
+                (Preset::P144, Some(144)),
+                (Preset::AudioM4a, None),
+                (Preset::AudioMp3, None),
+            ]
+        );
+        let size = |i: usize| m.qualities[i].size;
+        let sound = 10_271_496; // the stereo AAC track, not the 5.1 one
+        assert_eq!(size(0), Some(1_468_852_876 + sound)); // no H.264 at 4K: VP9 (yt-dlp ranks it above AV1)
+        assert_eq!(size(1), Some(282_209_171 + sound)); // H.264, not the premium one with no size
+        assert_eq!(size(2), Some(159_981_757 + sound)); // the 60 fps one
+        assert_eq!(size(3), Some(4_541_422 + sound));
+        assert_eq!(size(4), Some(sound)); // M4A is the YouTube track itself
+        assert_eq!(size(5), Some(19_050_000)); // MP3: about 240 kbit/s for 635 s
+    }
+
+    #[test]
+    fn a_wide_film_is_listed_under_its_nominal_step() {
+        let v = json!({"id":"w","title":"Wide","duration":100.0,"formats":[
+          {"format_id":"a","ext":"mp4","height":804,"vcodec":"avc1","acodec":"none","filesize":1000},
+          {"format_id":"b","ext":"mp4","height":536,"vcodec":"avc1","acodec":"none","filesize":500}]});
+        let m = media(&v);
+        let steps: Vec<_> = m.qualities.iter().map(|q| q.height).collect();
+        assert_eq!(steps, vec![Some(1080), Some(720)]);
+        assert_eq!(m.qualities[1].preset, Preset::P720);
+        // No sound anywhere: no audio choices.
+        assert!(m.qualities.iter().all(|q| !q.preset.is_audio()));
+    }
+
+    #[test]
+    fn size_is_worked_out_from_the_bitrate_when_the_site_gives_none() {
+        let v = json!({"id":"s","title":"S","duration":100.0,"formats":[
+          {"format_id":"a","ext":"mp4","vcodec":"none","acodec":"mp4a","tbr":128.0},
+          {"format_id":"v","ext":"mp4","height":720,"vcodec":"avc1","acodec":"none","tbr":800.0}]});
+        let m = media(&v);
+        // (800 + 128) kbit/s for 100 s
+        assert_eq!(
+            m.qualities[0].size,
+            Some((800_000.0 / 8.0 * 100.0) as u64 + (128_000.0 / 8.0 * 100.0) as u64)
+        );
+    }
+
+    #[test]
+    fn a_picture_of_unknown_height_is_still_offered_as_best() {
+        let v = json!({"id":"u","title":"U","duration":10.0,"formats":[
+          {"format_id":"0","ext":"mp4","vcodec":"avc1","acodec":"mp4a"}]});
+        let m = media(&v);
+        assert_eq!(m.qualities[0].preset, Preset::Best);
+        assert_eq!(m.qualities[0].height, None);
+    }
+
+    #[test]
+    fn audio_only_pages_list_just_the_audio_choices() {
+        let v = json!({"id":"m","title":"Song","duration":200.0,"formats":[
+          {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","tbr":128.0,"filesize":3_000_000}]});
+        let m = media(&v);
+        let got: Vec<_> = m.qualities.iter().map(|q| (q.preset, q.size)).collect();
+        // Opus only: the M4A has to be made, so its size is unknown; the MP3 is about 240 kbit/s.
+        assert_eq!(
+            got,
+            vec![
+                (Preset::AudioM4a, None),
+                (Preset::AudioMp3, Some(6_000_000))
+            ]
+        );
+    }
+
+    fn job(preset: Preset, container: &str) -> MediaJob {
+        MediaJob {
+            id: DownloadId::new_v4(),
+            url: "https://www.youtube.com/watch?v=aqz".into(),
+            spec: MediaSpec {
+                preset,
+                container: container.into(),
+                ..Default::default()
+            },
+            dir: "/d".into(),
+            file_name: "Big Buck Bunny.mp4".into(),
+            headers: vec![],
+            tools: Tools {
+                ytdlp: "yt-dlp".into(),
+                ffmpeg: Some("ffmpeg".into()),
+                deno: Some("deno".into()),
+                backend: None,
+            },
+            data_dir: None,
+            rate: None,
+            connections: 8,
+            prog: Default::default(),
+            ffmpeg: None,
+            ffmpeg_env: vec![],
+            finish: Default::default(),
+        }
+    }
+
+    #[test]
+    fn video_downloads_rank_by_height_then_compatibility() {
+        for preset in [
+            Preset::Best,
+            Preset::P2160,
+            Preset::P1440,
+            Preset::P360,
+            Preset::P144,
+        ] {
+            let a = download_args(&job(preset, "mp4"), None);
+            let sort = preset.sort().unwrap();
+            assert!(
+                a.windows(2).any(|w| w == ["-S", sort.as_str()]),
+                "{preset:?}"
+            );
+            assert!(
+                a.windows(2)
+                    .any(|w| w == ["-f", preset.selector().as_str()]),
+                "{preset:?}"
+            );
+            assert!(a.windows(2).any(|w| w == ["--merge-output-format", "mp4"]));
+            assert!(!a.contains(&"-x".to_string()));
+        }
+        let a = download_args(&job(Preset::P1080, "mkv"), None);
+        assert!(a.windows(2).any(|w| w == ["--merge-output-format", "mkv"]));
+    }
+
+    #[test]
+    fn audio_downloads_are_converted_and_never_sorted_by_picture() {
+        for (preset, fmt) in [(Preset::AudioMp3, "mp3"), (Preset::AudioM4a, "m4a")] {
+            let a = download_args(&job(preset, "mp4"), None);
+            assert!(a.contains(&"-x".to_string()));
+            assert!(a.windows(2).any(|w| w == ["--audio-format", fmt]));
+            assert!(a.windows(2).any(|w| w == ["--audio-quality", "0"]));
+            assert!(!a.contains(&"-S".to_string()));
+            assert!(!a.contains(&"--merge-output-format".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_vertical_video_is_listed_by_its_shorter_side() {
+        // A YouTube Short: 1080x1920 is "1080p", not "2160p".
+        let v = json!({"id":"sh","title":"Short","duration":16.0,"formats":[
+          {"format_id":"136","ext":"mp4","width":720,"height":1280,"vcodec":"avc1","acodec":"none","filesize":1200},
+          {"format_id":"779","ext":"webm","width":608,"height":1080,"vcodec":"vp9","acodec":"none","filesize":900},
+          {"format_id":"137","ext":"mp4","width":1080,"height":1920,"vcodec":"avc1","acodec":"none","filesize":2000},
+          {"format_id":"134","ext":"mp4","width":360,"height":640,"vcodec":"avc1","acodec":"none","filesize":400}]});
+        let m = media(&v);
+        let got: Vec<_> = m
+            .qualities
+            .iter()
+            .map(|q| (q.preset, q.height, q.size))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (Preset::Best, Some(1080), Some(2000)),
+                (Preset::P720, Some(720), Some(1200)),
+                (Preset::P360, Some(360), Some(400)),
+            ]
+        );
+        assert_eq!(m.heights, vec![1080, 720, 608, 360]);
+    }
+
+    #[test]
+    fn formats_that_name_no_codec_still_count_as_video() {
+        // Common outside YouTube: the progressive files say nothing, only the sound track does.
+        let v = json!({"id":"x","title":"X","duration":10.0,"formats":[
+          {"format_id":"a","ext":"m4a","vcodec":"none","acodec":"mp4a","filesize":100},
+          {"format_id":"sd","ext":"mp4","height":360,"filesize":1000},
+          {"format_id":"hd","ext":"mp4","height":720,"filesize":2000}]});
+        let m = media(&v);
+        let got: Vec<_> = m.qualities.iter().map(|q| (q.preset, q.height)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (Preset::Best, Some(720)),
+                (Preset::P360, Some(360)),
+                (Preset::AudioM4a, None),
+                (Preset::AudioMp3, None),
+            ]
+        );
     }
 }

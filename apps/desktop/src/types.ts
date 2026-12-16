@@ -148,7 +148,14 @@ export interface TorrentInfo {
   torrentPath: string;
 }
 
-export type Preset = "best" | "p1080" | "p720" | "p480" | "audioMp3" | "audioM4a";
+export type Preset = "best" | "p4320" | "p2160" | "p1440" | "p1080" | "p720" | "p480" | "p360" | "p240" | "p144" | "audioMp3" | "audioM4a";
+
+/** One line of a video's quality list: a resolution or an audio format, and about how big it is. */
+export interface Quality {
+  preset: Preset;
+  height: number | null;
+  size: number | null;
+}
 
 export interface FormatInfo {
   id: string;
@@ -160,6 +167,7 @@ export interface FormatInfo {
   tbr: number | null;
   size: number | null;
   note: string;
+  channels?: number | null;
 }
 
 export interface MediaInfo {
@@ -172,6 +180,8 @@ export interface MediaInfo {
   formats: FormatInfo[];
   heights: number[];
   hasAudio: boolean;
+  /** Best, each smaller resolution the video has, then the audio choices. */
+  qualities?: Quality[];
   subtitles: string[];
   url: string;
   drm: boolean;

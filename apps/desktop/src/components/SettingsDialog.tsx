@@ -4,6 +4,7 @@ import { api, errText } from "../api";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
 import { browserName } from "../browsers";
+import { CHOICES, LABEL } from "../media";
 import type { BrowserRow, Preset, Settings } from "../types";
 import { ToolsPanel } from "./ToolsPanel";
 import { ScheduleTab } from "./ScheduleTab";
@@ -122,7 +123,7 @@ function BrowserTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k
   );
 }
 
-const QUALITIES: [Preset, string][] = [["best", "Best quality"], ["p1080", "1080p"], ["p720", "720p"], ["p480", "480p"], ["audioMp3", "Audio only (MP3)"], ["audioM4a", "Audio only (M4A)"]];
+const QUALITIES: [Preset, string][] = CHOICES.map((p) => [p, LABEL[p]]);
 
 function MediaTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void }) {
   return (

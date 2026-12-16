@@ -98,9 +98,15 @@
     <string name="audio">audio</string>
     <string name="q_best">Best quality</string>
     <string name="q_best_at">Best quality (%dp)</string>
+    <string name="q_4320">4320p (8K)</string>
+    <string name="q_2160">2160p (4K)</string>
+    <string name="q_1440">1440p</string>
     <string name="q_1080">1080p</string>
     <string name="q_720">720p</string>
     <string name="q_480">480p</string>
+    <string name="q_360">360p</string>
+    <string name="q_240">240p</string>
+    <string name="q_144">144p</string>
     <string name="q_mp3">Audio only (MP3)</string>
     <string name="q_m4a">Audio only (M4A)</string>
     <string name="q_audio">Audio only</string>

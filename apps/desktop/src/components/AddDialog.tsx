@@ -2,7 +2,7 @@ import { CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api";
 import { browserName, type AddInit } from "../browsers";
-import { isLink, isTorrent, isTorrentFile } from "../format";
+import { isLink, isTorrent, isTorrentFile, isYouTube } from "../format";
 import { formatSize } from "../format";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
@@ -28,6 +28,13 @@ export function AddDialog({ initialUrl, init, onClose, onVideo, onTorrent }: { i
   useEffect(() => {
     const n = ++seq.current;
     if (isTorrent(url) && onTorrent) return onTorrent(url.trim());
+    // A YouTube link is a video page, never a file: skip the "this is a web page" step.
+    // Waiting a moment keeps a link that is being typed from opening half written.
+    if (onVideo && isYouTube(url)) {
+      setCheck({ s: "checking" });
+      const t = setTimeout(() => onVideo({ url: url.trim(), headers: init?.headers, source: init?.source }), 600);
+      return () => clearTimeout(t);
+    }
     if (!isLink(url)) return setCheck({ s: "idle" });
     setCheck({ s: "checking" });
     const t = setTimeout(async () => {

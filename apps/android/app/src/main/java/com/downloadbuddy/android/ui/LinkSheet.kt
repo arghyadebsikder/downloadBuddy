@@ -26,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import com.downloadbuddy.android.BuddyApp
 import com.downloadbuddy.android.LinkKind
+import com.downloadbuddy.android.PLAYLIST_PRESETS
+import com.downloadbuddy.android.Quality
 import com.downloadbuddy.android.R
 import com.downloadbuddy.android.Request
 import com.downloadbuddy.android.ffi.FfiException
@@ -35,6 +37,9 @@ import com.downloadbuddy.android.formatDuration
 import com.downloadbuddy.android.formatSize
 import com.downloadbuddy.android.linkKind
 import com.downloadbuddy.android.objects
+import com.downloadbuddy.android.parseQualities
+import com.downloadbuddy.android.pickPreset
+import com.downloadbuddy.android.presetHeight
 import com.downloadbuddy.android.strings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -215,11 +220,12 @@ fun LinkSheet(request: Request.Link, onTorrent: (Request) -> Unit, onClose: () -
         val r = res ?: return
         when (kind) {
             "media" -> {
+                val chosen = pickPreset(preset ?: settings.optString("mediaQuality", "best"), parseQualities(r))
                 val spec = mediaSpec(
                     r.optString("title"),
                     if (r.isNull("thumbnail")) null else r.getString("thumbnail"),
                     live,
-                    preset ?: settings.optString("mediaQuality", "best"),
+                    chosen,
                 )
                 val page = r.optString("url").ifEmpty { link }
                 start { listOf(it.addMedia(page, spec, json, null, request.source)) }
@@ -374,22 +380,10 @@ fun LinkSheet(request: Request.Link, onTorrent: (Request) -> Unit, onClose: () -
                     }
                     "media", "playlist" -> {
                         val playlist = kind == "playlist"
-                        val heights = if (playlist) listOf(2160) else {
-                            r.getJSONArray("heights").let { a -> (0 until a.length()).map { a.getInt(it) } }
-                        }
-                        val max = heights.firstOrNull() ?: 0
-                        val presets = buildList {
-                            add("best")
-                            if (max > 1080) add("p1080")
-                            if (max > 720) add("p720")
-                            if (max > 480) add("p480")
-                            if (playlist || r.optBoolean("hasAudio")) {
-                                add("audioM4a")
-                                add("audioMp3")
-                            }
-                        }
+                        val qualities = if (playlist) PLAYLIST_PRESETS.map { Quality(it, presetHeight(it), null) } else parseQualities(r)
+                        val max = qualities.firstOrNull { it.preset == "best" }?.height ?: 0
                         val wanted = preset ?: settings.optString("mediaQuality", "best")
-                        val shown = if (wanted in presets) wanted else "best"
+                        val shown = pickPreset(wanted, qualities)
                         item {
                             val entries = if (playlist) r.getJSONArray("entries").length() else 0
                             val facts = if (playlist) {
@@ -402,14 +396,21 @@ fun LinkSheet(request: Request.Link, onTorrent: (Request) -> Unit, onClose: () -
                             }
                             Note(listOf(r.optString("title"), facts).filter { it.isNotEmpty() }.joinToString("\n"))
                         }
-                        items(presets.size) { i ->
-                            val p = presets[i]
+                        items(qualities.size) { i ->
+                            val q = qualities[i]
+                            val p = q.preset
                             val label = if (p == "best" && !playlist && max > 0) {
                                 stringResource(R.string.q_best_at, max)
                             } else {
                                 presetName(p)
                             }
-                            CheckRow(format == null && shown == p, label, { format = null; preset = p }, radio = true)
+                            CheckRow(
+                                format == null && shown == p,
+                                label,
+                                { format = null; preset = p },
+                                trailing = q.size?.let { "≈ " + formatSize(it) },
+                                radio = true,
+                            )
                         }
                         if (playlist) {
                             val entries = r.getJSONArray("entries").objects()
@@ -503,9 +504,15 @@ fun LinkSheet(request: Request.Link, onTorrent: (Request) -> Unit, onClose: () -
 @Composable
 fun presetName(preset: String) = stringResource(
     when (preset) {
+        "p4320" -> R.string.q_4320
+        "p2160" -> R.string.q_2160
+        "p1440" -> R.string.q_1440
         "p1080" -> R.string.q_1080
         "p720" -> R.string.q_720
         "p480" -> R.string.q_480
+        "p360" -> R.string.q_360
+        "p240" -> R.string.q_240
+        "p144" -> R.string.q_144
         "audioMp3" -> R.string.q_mp3
         "audioM4a" -> R.string.q_m4a
         else -> R.string.q_best

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api", () => ({
@@ -23,9 +23,10 @@ import { RefreshDialog } from "../components/RefreshDialog";
 import { SelectLinksDialog } from "../components/SelectLinksDialog";
 import { headersOf, kindOf } from "../browsers";
 import { Sidebar } from "../components/Sidebar";
-import { formatEta, formatSize, formatWhen } from "../format";
+import { formatEta, formatSize, formatWhen, isYouTube } from "../format";
+import { pickPreset, qualityList } from "../media";
 import { matches, useDownloads } from "../store";
-import type { DownloadView, State } from "../types";
+import type { DownloadView, Quality, State } from "../types";
 
 const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   id: "1", url: "http://h/file.zip", fileName: "file.zip", dir: "C:/d", category: "compressed", size: 1000, downloaded: 640, speed: 100, etaSecs: 4,
@@ -198,7 +199,7 @@ describe("v0.3 screens", () => {
   });
 });
 
-const MEDIA = { kind: "media" as const, id: "x", title: "Clip", uploader: "Me", duration: 93, thumbnail: null, live: false, formats: [{ id: "137", ext: "mp4", height: 1080, fps: null, vcodec: "avc1", acodec: null, tbr: null, size: 5e6, note: "" }], heights: [1080, 720], hasAudio: true, subtitles: ["en"], url: "http://site/watch?v=1", drm: false, playlistUrl: null };
+const MEDIA = { kind: "media" as const, id: "x", title: "Clip", uploader: "Me", duration: 93, thumbnail: null, live: false, formats: [{ id: "137", ext: "mp4", height: 1080, fps: null, vcodec: "avc1", acodec: null, tbr: null, size: 5e6, note: "" }], heights: [1080, 720], hasAudio: true, qualities: [{ preset: "best" as const, height: 1080, size: null }, { preset: "p720" as const, height: 720, size: null }, { preset: "audioM4a" as const, height: null, size: null }, { preset: "audioMp3" as const, height: null, size: null }], subtitles: ["en"], url: "http://site/watch?v=1", drm: false, playlistUrl: null };
 
 describe("v0.4 screens", () => {
   const init = { url: "http://site/watch?v=1", headers: [["Cookie", "a=1"]] as [string, string][], source: "chrome" };
@@ -425,5 +426,126 @@ describe("torrents found by type or name", () => {
     await waitFor(() => expect(screen.getByText("http://t/dl?id=2")).toBeTruthy());
     fireEvent.click(screen.getByText("Cancel"));
     expect(screen.queryByText("Download torrent")).toBeNull();
+  });
+});
+
+/** A YouTube answer: every resolution the video has with its size, then the audio choices. */
+const GB = 1024 ** 3, MB = 1024 ** 2;
+const YT_QUALITIES: Quality[] = [
+  { preset: "best", height: 2160, size: 1.4 * GB },
+  { preset: "p1440", height: 1440, size: 521 * MB },
+  { preset: "p1080", height: 1080, size: 280 * MB },
+  { preset: "p720", height: 720, size: 160 * MB },
+  { preset: "p480", height: 480, size: 40 * MB },
+  { preset: "p360", height: 360, size: 29 * MB },
+  { preset: "p240", height: 240, size: 19 * MB },
+  { preset: "p144", height: 144, size: 14 * MB },
+  { preset: "audioM4a", height: null, size: 9.8 * MB },
+  { preset: "audioMp3", height: null, size: 18 * MB },
+];
+const YT = { ...MEDIA, title: "Big Buck Bunny", url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ", heights: [2160, 1440, 1080, 720, 480, 360, 240, 144], qualities: YT_QUALITIES };
+
+describe("YouTube", () => {
+  const init = { url: YT.url };
+  const open = async () => {
+    vi.mocked(api.mediaAdd).mockClear();
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.mediaResolve).mockResolvedValue(YT);
+    vi.mocked(api.mediaAdd).mockResolvedValue("id");
+    render(<MediaDialog init={init} onClose={() => {}} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Big Buck Bunny")).toBeTruthy());
+  };
+  /** The tick box in the Quality list (the "More formats" list has its own). */
+  const quality = (label: RegExp) => within(screen.getByRole("radiogroup", { name: "Quality" })).getByLabelText(label);
+  const started = async () => {
+    fireEvent.click(screen.getByText("Download"));
+    await waitFor(() => expect(api.mediaAdd).toHaveBeenCalled());
+    return vi.mocked(api.mediaAdd).mock.calls.at(-1)![1];
+  };
+
+  it("recognises the ways a YouTube link is written", () => {
+    for (const u of [
+      "https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://youtube.com/watch?v=aqz-KE-bpKQ&t=30s", "https://m.youtube.com/watch?v=aqz-KE-bpKQ",
+      "https://music.youtube.com/watch?v=aqz-KE-bpKQ", "https://youtu.be/aqz-KE-bpKQ?si=x", "https://www.youtube.com/shorts/abc123",
+      "https://www.youtube.com/live/abc123", "https://www.youtube.com/embed/abc123", "https://www.youtube-nocookie.com/embed/abc123",
+      "https://www.youtube.com/playlist?list=PL1", "https://www.youtube.com/@blender", "  https://youtu.be/aqz-KE-bpKQ  ",
+    ]) expect(isYouTube(u), u).toBe(true);
+    for (const u of ["https://www.youtube.com/", "https://youtu.be/", "https://notyoutube.com/watch?v=1", "https://youtube.com.evil.example/watch?v=1", "https://example.com/youtube.com/watch?v=1", "ftp://youtube.com/watch?v=1", "youtube.com/watch?v=1", "not a link"])
+      expect(isYouTube(u), u).toBe(false);
+  });
+
+  it("lists every resolution with its size, and the audio choices apart", async () => {
+    await open();
+    expect(screen.getByText(/Best quality \(2160p\)/)).toBeTruthy();
+    for (const l of ["1440p", "1080p", "720p", "480p", "360p", "240p", "144p"]) expect(screen.getByText(l), l).toBeTruthy();
+    expect(screen.getByText("≈ 1.4 GB")).toBeTruthy();
+    expect(screen.getByText("≈ 160.0 MB")).toBeTruthy();
+    expect(screen.getByText("Audio only")).toBeTruthy();
+    expect(screen.getByText("Audio only (M4A)")).toBeTruthy();
+    expect(screen.getByText("Audio only (MP3)")).toBeTruthy();
+    expect(screen.getByText("≈ 9.8 MB")).toBeTruthy();
+  });
+
+  it("downloads the best quality when nothing is ticked", async () => {
+    await open();
+    expect(await started()).toMatchObject({ preset: "best", container: "mp4", title: "Big Buck Bunny" });
+  });
+
+  it.each([
+    [/^1440p/, "p1440"], [/^1080p/, "p1080"], [/^720p/, "p720"], [/^480p/, "p480"], [/^360p/, "p360"], [/^240p/, "p240"], [/^144p/, "p144"],
+  ])("downloads the resolution that was ticked: %s", async (label, preset) => {
+    await open();
+    fireEvent.click(quality(label));
+    expect(await started()).toMatchObject({ preset, container: "mp4", title: "Big Buck Bunny" });
+  });
+
+  it.each([[/Audio only \(M4A\)/, "audioM4a"], [/Audio only \(MP3\)/, "audioMp3"]])("downloads just the audio: %s", async (label, preset) => {
+    await open();
+    fireEvent.click(quality(label));
+    expect(await started()).toMatchObject({ preset });
+  });
+
+  it("ticks the choice nearest the quality set in Settings", async () => {
+    useDownloads.setState({ settings: { ...SETTINGS, mediaQuality: "p720" as const }, items: {} });
+    vi.mocked(api.mediaResolve).mockResolvedValue(YT);
+    render(<MediaDialog init={init} onClose={() => {}} onDirect={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Big Buck Bunny")).toBeTruthy());
+    expect((within(screen.getByRole("radiogroup", { name: "Quality" })).getByLabelText(/^720p/) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("picks the nearest offered quality when the preferred one is missing", () => {
+    // A 1080p video and a preference for 480p: the smallest it has, not the biggest.
+    const l: Quality[] = [{ preset: "best", height: 1080, size: null }, { preset: "p720", height: 720, size: null }, { preset: "audioMp3", height: null, size: null }];
+    expect(pickPreset("p480", l)).toBe("p720");
+    expect(pickPreset("p1080", l)).toBe("best"); // 1080p is the best this video has
+    expect(pickPreset("p2160", l)).toBe("best");
+    expect(pickPreset("audioM4a", l)).toBe("best"); // no M4A: not an audio-only surprise
+    expect(pickPreset("p720", l)).toBe("p720");
+    // A 360p video and a preference for 144p.
+    expect(pickPreset("p144", [{ preset: "best", height: 360, size: null }, { preset: "p240", height: 240, size: null }])).toBe("p240");
+  });
+
+  it("falls back to a basic list when the site gave no formats", () => {
+    const l = qualityList({ heights: [1080, 720], hasAudio: true });
+    expect(l.map((q) => q.preset)).toEqual(["best", "p720", "p480", "audioM4a", "audioMp3"]); // what the dialog offered before the engine sent a list
+    expect(qualityList({ heights: [], hasAudio: false }).map((q) => q.preset)).toEqual(["best"]);
+  });
+
+  it("a pasted YouTube link opens the video dialog without asking the server first", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.probeUrl).mockClear();
+    const onVideo = vi.fn();
+    render(<AddDialog initialUrl="https://youtu.be/aqz-KE-bpKQ" init={{ headers: [["Cookie", "a=1"]], source: "chrome" } as never} onClose={() => {}} onVideo={onVideo} />);
+    await waitFor(() => expect(onVideo).toHaveBeenCalledWith({ url: "https://youtu.be/aqz-KE-bpKQ", headers: [["Cookie", "a=1"]], source: "chrome" }));
+    expect(api.probeUrl).not.toHaveBeenCalled();
+  });
+
+  it("other links still go through the Add dialog", async () => {
+    vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 5, ranges: true, suggestedName: "a.iso", baseName: "a.iso", mime: null });
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    const onVideo = vi.fn();
+    render(<AddDialog initialUrl="http://h/a.iso" onClose={() => {}} onVideo={onVideo} />);
+    await waitFor(() => expect(screen.getByText(/Resumable/)).toBeTruthy());
+    expect(onVideo).not.toHaveBeenCalled();
   });
 });

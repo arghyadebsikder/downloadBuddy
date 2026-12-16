@@ -22,3 +22,4 @@ dist
 /apps/android/keystore.properties
 *.jks
 *.keystore
+/release

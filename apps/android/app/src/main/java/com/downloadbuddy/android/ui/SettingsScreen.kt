@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.downloadbuddy.android.BuildConfig
+import com.downloadbuddy.android.PLAYLIST_PRESETS
 import com.downloadbuddy.android.PublishPaths
 import com.downloadbuddy.android.R
 import com.downloadbuddy.android.Rule
@@ -157,7 +158,7 @@ fun SettingsScreen(onBack: () -> Unit, onPairing: () -> Unit) {
 
             // ----- Media -----
             Group(R.string.group_media)
-            val qualities = listOf("best", "p1080", "p720", "p480", "audioM4a", "audioMp3").map { it to presetName(it) }
+            val qualities = PLAYLIST_PRESETS.map { it to presetName(it) }
             Choice(R.string.default_quality, c.getString("mediaQuality"), qualities) { change("mediaQuality", it) }
             Toggle(R.string.ytdlp_weekly, c.getBoolean("ytdlpAutoUpdate")) { change("ytdlpAutoUpdate", it) }
             Ytdlp()
