@@ -31,8 +31,15 @@ jobs:
         working-directory: apps/desktop
         run: |
           pnpm install
-          pnpm bundle --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/bundle.log" ||
-            { echo "::error::$(tail -n 15 "$RUNNER_TEMP/bundle.log" | awk '{printf "%s%%0A", $0}')"; exit 1; }
+          for attempt in 1 2 3; do
+            pnpm bundle --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/bundle.log" && exit 0
+            # GitHub's Macs sometimes can't eject the disk image they just made: try that again.
+            grep -q bundle_dmg.sh "$RUNNER_TEMP/bundle.log" || break
+            for d in /Volumes/dmg.*; do [ -d "$d" ] && hdiutil detach "$d" -force || true; done
+            sleep 30
+          done
+          echo "::error::$(tail -n 15 "$RUNNER_TEMP/bundle.log" | awk '{printf "%s%%0A", $0}')"
+          exit 1
         env:
           # There is no Apple developer certificate: sign for "this build only", which Apple
           # Silicon needs before it will run a program at all.
