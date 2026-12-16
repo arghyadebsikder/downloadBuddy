@@ -5,6 +5,7 @@ h2 { font-size: 15px; margin: 24px 0 8px; }
 section label { display: block; margin: 6px 0; }
 .muted { color: #8a8f98; }
 input[type=number] { width: 70px; }
+input.code { width: 8em; font: inherit; letter-spacing: .2em; padding: 6px 8px; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; }
 code { background: #8882; padding: 1px 4px; border-radius: 4px; }
 button { padding: 6px 12px; border-radius: 8px; border: 1px solid #8884; background: transparent; color: inherit; cursor: pointer; font: inherit; }

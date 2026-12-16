@@ -2,7 +2,7 @@ import { CheckCircle2, AlertTriangle, Loader2, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api";
 import { browserName, type AddInit } from "../browsers";
-import { isLink, isTorrent } from "../format";
+import { isLink, isTorrent, isTorrentFile } from "../format";
 import { formatSize } from "../format";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
@@ -34,6 +34,7 @@ export function AddDialog({ initialUrl, init, onClose, onVideo, onTorrent }: { i
       try {
         const info = await api.probeUrl(url.trim(), dir || undefined, init?.headers);
         if (n !== seq.current) return;
+        if (onTorrent && isTorrentFile(info.mime, info.baseName)) return onTorrent(url.trim());
         setCheck({ s: "ok", info });
         if (!edited.current) setName(info.suggestedName);
       } catch (e) {

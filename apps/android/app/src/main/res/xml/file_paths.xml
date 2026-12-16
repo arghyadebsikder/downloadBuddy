@@ -1,0 +1,5 @@
+<!-- Only the download folder can be shared out. -->
+<paths>
+    <external-files-path name="downloads" path="Download/" />
+    <files-path name="internal" path="downloads/" />
+</paths>

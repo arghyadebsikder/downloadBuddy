@@ -1,6 +1,6 @@
 [package]
 name = "buddy-core"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 
 [dependencies]
@@ -27,11 +27,14 @@ fastrand = "2"
 m3u8-rs = "6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
-librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 keepawake = { version = "0.6", optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
+getrandom = { version = "0.3", optional = true }
+hmac = { version = "0.12", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
@@ -39,7 +42,12 @@ winreg = "0.55"
 [features]
 default = ["desktop"]
 desktop = ["dep:keepawake"]
+# The HTTP bridge for a browser on the same device (Android).
+bridge = ["dep:axum", "dep:getrandom", "dep:hmac"]
 
 [dev-dependencies]
+# So that `cargo test` covers the bridge too.
+buddy-core = { path = ".", default-features = false, features = ["bridge"] }
 test-server = { path = "../test-server" }
 tempfile = "3"
+hmac = "0.12"

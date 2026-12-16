@@ -2,25 +2,29 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api", () => ({
-  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn(), torrentInfo: vi.fn(), torrentAdd: vi.fn(), takeOpened: vi.fn().mockResolvedValue(null), cancelFinish: vi.fn(), pickTorrentFile: vi.fn() },
+  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), setSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn(), stopSeeding: vi.fn().mockResolvedValue(undefined), torrentInfo: vi.fn(), torrentAdd: vi.fn(), takeOpened: vi.fn().mockResolvedValue(null), cancelFinish: vi.fn(), pickTorrentFile: vi.fn() },
   errText: (e: unknown) => (e as { message: string }).message,
+  listenAll: vi.fn(),
   onToolProgress: vi.fn().mockResolvedValue(() => {}),
 }));
 
-import { api } from "../api";
+import App from "../App";
+import { api, listenAll } from "../api";
 import { AddDialog } from "../components/AddDialog";
-import { SegmentMap } from "../components/DetailsPanel";
+import { DetailsPanel, SegmentMap } from "../components/DetailsPanel";
 import { MediaDialog } from "../components/MediaDialog";
 import { TorrentDialog } from "../components/TorrentDialog";
 import { ScheduleTab } from "../components/ScheduleTab";
 import { FinishCountdown } from "../components/FinishCountdown";
 import { DownloadRow } from "../components/DownloadRow";
+import { DownloadList } from "../components/DownloadList";
+import { SettingsDialog } from "../components/SettingsDialog";
 import { RefreshDialog } from "../components/RefreshDialog";
 import { SelectLinksDialog } from "../components/SelectLinksDialog";
 import { headersOf, kindOf } from "../browsers";
 import { Sidebar } from "../components/Sidebar";
 import { formatEta, formatSize, formatWhen } from "../format";
-import { useDownloads } from "../store";
+import { matches, useDownloads } from "../store";
 import type { DownloadView, State } from "../types";
 
 const view = (o: Partial<DownloadView> = {}): DownloadView => ({
@@ -28,7 +32,7 @@ const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   state: "downloading", error: null, waitReason: null, attempt: 0, retryAt: null, verifyProgress: null, connectionsActive: 8, resumable: true,
   speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, kind: "http", stage: null, thumbnail: null, live: false, ...o,
 });
-const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, schedules: [], startWithSystem: false };
+const SETTINGS = { downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, torrentSeedMinutes: 60, schedules: [], startWithSystem: false };
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 afterEach(cleanup);
@@ -80,6 +84,7 @@ describe("row", () => {
     ["waiting", { waitReason: "network", error: { code: "E_NET_OFFLINE", message: "Waiting for the internet connection." } }, "Waiting for network"],
     ["waiting", { waitReason: "retry", retryAt: Date.now() / 1000 + 12, attempt: 2 }, "Retrying in"],
     ["waiting", { waitReason: "diskSpace" }, "Not enough disk space"],
+    ["waiting", { waitReason: "constraint" }, "Waiting for Wi-Fi/power"],
     ["linkExpired", { error: { code: "E_HTTP_403", message: "The download link has expired. Refresh it to continue." } }, "Refresh link"],
   ];
   it.each(states)("renders %s", (state, o, text) => {
@@ -316,6 +321,62 @@ describe("v0.5 screens", () => {
     await waitFor(() => expect(screen.getByText("No peers answered.")).toBeTruthy());
   });
 
+  const seeding = { uploaded: 420, ratio: 0.42, upSpeed: 2048, peers: 3 };
+  const seeded = (o: Partial<DownloadView> = {}) => view({ state: "completed", completedAt: 1, kind: "torrent", speed: 0, downloaded: 1000, seeding, ...o });
+
+  it("a seeding torrent counts as done, shows its upload and can be stopped", () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    const onOpen = vi.fn();
+    const onSelect = vi.fn();
+    const { container } = render(<DownloadRow item={seeded()} selected={false} onSelect={onSelect} onOpen={onOpen} onMenu={() => {}} onRetry={() => {}} />);
+    for (const text of ["Seeding 0.42 / 1.0", "3 peers", "↑ 2.0 KB/s"]) expect(container.textContent).toContain(text);
+    fireEvent.click(screen.getByText("Stop seeding"));
+    expect(api.stopSeeding).toHaveBeenCalledWith(["1"]);
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.doubleClick(screen.getByRole("row"));
+    expect(onOpen).toHaveBeenCalled();
+    expect(matches(seeded(), "completed")).toBe(true);
+    expect(matches(seeded(), "downloading")).toBe(false);
+  });
+
+  it("seeding numbers follow progress events and end with the state event", () => {
+    const s = useDownloads.getState();
+    act(() => {
+      useDownloads.setState({ items: { "1": seeded() } });
+      s.onProgress([{ id: "1", downloaded: 1000, speed: 0, etaSecs: null, connectionsActive: 0, seeding: { ...seeding, ratio: 0.9 } }]);
+    });
+    expect(useDownloads.getState().items["1"].seeding?.ratio).toBe(0.9);
+    act(() => s.onState(view({ state: "completed", kind: "torrent" })));
+    expect(useDownloads.getState().items["1"].seeding).toBeUndefined();
+  });
+
+  it("the context menu stops the selected seeders only", async () => {
+    // jsdom has no layout: give the virtual list a height so it draws rows.
+    const size = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.mocked(api.stopSeeding).mockClear();
+    useDownloads.setState({ settings: SETTINGS, filter: "all", selection: new Set(["a", "b"]), items: { a: seeded({ id: "a", fileName: "seeded" }), b: view({ id: "b", state: "paused" }) } });
+    render(<DownloadList onAskRemove={() => {}} onRefresh={() => {}} onDetails={() => {}} />);
+    fireEvent.contextMenu(await screen.findByText("seeded"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop seeding" }).at(-1)!);
+    expect(api.stopSeeding).toHaveBeenCalledWith(["a"]);
+    size.mockRestore();
+  });
+
+  it("details show peers, ratio and uploaded while seeding", async () => {
+    useDownloads.setState({ items: { "1": seeded() } });
+    const { container } = render(<DetailsPanel id="1" onClose={() => {}} />);
+    for (const text of ["Peers", "Ratio", "0.42", "Uploaded", "420 B"]) expect(container.textContent).toContain(text);
+  });
+
+  it("settings saves the seeding time limit", async () => {
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    vi.mocked(api.setSettings).mockImplementation(async (s) => s);
+    render(<SettingsDialog onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/stop seeding after \(minutes/), { target: { value: "90" } });
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(vi.mocked(api.setSettings).mock.calls[0][0].torrentSeedMinutes).toBe(90));
+  });
+
   it("scheduler adds a rule and toggles its days", () => {
     const set = vi.fn();
     const a = render(<ScheduleTab s={SETTINGS} set={set} />);
@@ -333,5 +394,36 @@ describe("v0.5 screens", () => {
     expect(screen.getByText(/shuts down in 60 s/)).toBeTruthy();
     fireEvent.click(screen.getByText("Cancel"));
     expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("torrents found by type or name", () => {
+  const torrent = { name: "stuff", infoHash: "ab", total: 10, torrentPath: "t", files: [{ index: 0, path: "one.bin", size: 10 }] };
+
+  it("hands a link the server calls a torrent to the file picker", async () => {
+    vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 10, ranges: false, suggestedName: "x.torrent", baseName: "x.torrent", mime: null });
+    useDownloads.setState({ settings: SETTINGS, items: {} });
+    const onTorrent = vi.fn();
+    render(<AddDialog initialUrl="http://t/download.php?id=1" onClose={() => {}} onTorrent={onTorrent} />);
+    await waitFor(() => expect(onTorrent).toHaveBeenCalledWith("http://t/download.php?id=1"));
+  });
+
+  it("queues captured requests instead of replacing the open one", async () => {
+    let handlers!: Parameters<typeof listenAll>[0];
+    vi.mocked(listenAll).mockImplementation(async (h) => { handlers = h; });
+    vi.mocked(api.torrentInfo).mockImplementation(async (source) => ({ ...torrent, name: source }));
+    useDownloads.setState({ settings: SETTINGS, items: {}, init: async () => {} });
+    render(<App />);
+    const req = { userAgent: "UA", incognito: false, browser: "chrome" };
+    act(() => {
+      handlers.openAdd({ ...req, url: "http://t/dl?id=1", mime: "application/x-bittorrent" });
+      handlers.openAdd({ ...req, url: "http://t/dl?id=2", fileName: "b.torrent" });
+    });
+    await waitFor(() => expect(screen.getByText("http://t/dl?id=1")).toBeTruthy());
+    expect(screen.queryByText("http://t/dl?id=2")).toBeNull();
+    fireEvent.click(screen.getByText("Cancel"));
+    await waitFor(() => expect(screen.getByText("http://t/dl?id=2")).toBeTruthy());
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.queryByText("Download torrent")).toBeNull();
   });
 });

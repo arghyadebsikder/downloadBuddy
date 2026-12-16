@@ -1,11 +1,33 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { browser } from "wxt/browser";
-import { DEFAULT_SETTINGS, type PopupState, type Settings } from "@/lib/protocol";
+import { DEFAULT_SETTINGS, MOBILE, type PopupState, type Settings } from "@/lib/protocol";
 import "./style.css";
 
 const send = <T,>(m: unknown) => browser.runtime.sendMessage(m) as Promise<T>;
-const TYPES = ["zip", "rar", "7z", "iso", "exe", "msi", "dmg", "pkg", "deb", "rpm", "apk", "mp4", "mkv", "avi", "mov", "mp3", "flac", "wav", "pdf", "torrent"];
+const TYPES = ["zip", "rar", "7z", "iso", "exe", "msi", "dmg", "pkg", "deb", "rpm", "apk", "mp4", "mkv", "avi", "mov", "mp3", "flac", "wav", "pdf"];
+
+function Pairing({ onDone }: { onDone(): void }) {
+  const [code, setCode] = useState("");
+  const [note, setNote] = useState("");
+  return (
+    <section>
+      <h2>Pair with the Android app</h2>
+      <p className="muted">In Download Buddy on this device, open Settings, then Browser pairing, and enter the 6-digit code here.</p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setNote("Pairing…");
+          setNote((await send<string>({ type: "pair", code })) || "Paired.");
+          onDone();
+        }}
+      >
+        <input className="code" inputMode="numeric" autoComplete="one-time-code" aria-label="Pairing code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />{" "}
+        <button disabled={code.length !== 6}>Pair</button> <span className="muted">{note}</span>
+      </form>
+    </section>
+  );
+}
 
 function Options() {
   const [s, setS] = useState<Settings | null>(null);
@@ -16,15 +38,17 @@ function Options() {
   if (!s) return null;
   const save = (patch: Partial<Settings>) => { setS({ ...s, ...patch }); void send({ type: "save", patch }); };
   const toggle = (e: string) => save({ extensions: s.extensions.includes(e) ? s.extensions.filter((x) => x !== e) : [...s.extensions, e] });
-  const custom = s.extensions.filter((e) => !TYPES.includes(e));
+  const custom = s.extensions.filter((e) => !TYPES.includes(e) && e !== "torrent"); // torrents are always captured
 
   return (
     <main>
       <h1>Download Buddy</h1>
+      {MOBILE && <Pairing onDone={load} />}
       <section>
         <h2>Capture</h2>
         <label><input type="checkbox" checked={s.captureEnabled} onChange={(e) => save({ captureEnabled: e.target.checked, pausedUntil: null })} /> Send browser downloads to Download Buddy</label>
         <label><input type="checkbox" checked={s.capturePrivate} onChange={(e) => save({ capturePrivate: e.target.checked })} /> Also capture in private windows</label>
+        {!MOBILE && <label><input type="checkbox" checked={s.captureMagnets} onChange={(e) => save({ captureMagnets: e.target.checked })} /> Open magnet links you click in Download Buddy</label>}
         <label>
           Capture any file larger than{" "}
           <input type="number" min={0} value={Math.round(s.minSizeBytes / 1048576)} onChange={(e) => save({ minSizeBytes: Math.max(0, +e.target.value || 0) * 1048576 })} /> MB
@@ -36,6 +60,7 @@ function Options() {
       </section>
       <section>
         <h2>File types</h2>
+        <p className="muted">Torrent files are always captured.</p>
         <div className="chips">
           {[...TYPES, ...custom].map((e) => (
             <button key={e} className={s.extensions.includes(e) ? "chip on" : "chip"} aria-pressed={s.extensions.includes(e)} onClick={() => toggle(e)}>{e}</button>

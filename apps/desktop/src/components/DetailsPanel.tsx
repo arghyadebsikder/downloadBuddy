@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { formatSize, formatWhen } from "../format";
+import { formatSize, formatSpeed, formatWhen } from "../format";
 import { useDownloads } from "../store";
 import type { DownloadDetails, Segment } from "../types";
 import { IconButton } from "./ui";
@@ -46,6 +46,9 @@ export function DetailsPanel({ id, onClose }: { id: string; onClose(): void }) {
     ["Size", v.size != null ? `${formatSize(v.size)} (${v.size.toLocaleString()} bytes)` : "Unknown"],
     ["Type", d?.mime ?? null],
     ["Resumable", v.resumable ? "Yes" : "No"],
+    ["Peers", v.seeding ? String(v.seeding.peers) : null],
+    ["Ratio", v.seeding ? v.seeding.ratio.toFixed(2) : null],
+    ["Uploaded", v.seeding ? `${formatSize(v.seeding.uploaded)} · ↑ ${formatSpeed(v.seeding.upSpeed)}` : null],
     ["Added", formatWhen(v.createdAt)],
     ["Checksum", d?.checksumActual ? `${d.checksumActual} ✓` : d?.checksumExpected ? `${d.checksumExpected} (expected)` : null],
     ["ETag", d?.etag ?? null],

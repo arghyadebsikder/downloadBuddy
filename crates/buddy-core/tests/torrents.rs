@@ -5,6 +5,7 @@ use librqbit::{
     AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, Session, SessionOptions,
 };
 use std::{net::SocketAddr, path::Path, time::Duration};
+use tokio::sync::broadcast::Receiver;
 
 fn bytes(seed: u8, n: usize) -> Vec<u8> {
     (0..n)
@@ -128,6 +129,100 @@ async fn downloads_the_picked_files_and_removes_them_on_request() {
         !got.exists(),
         "removing with its files deletes the torrent's folder"
     );
+}
+
+async fn state_of(rx: &mut Receiver<Event>, id: DownloadId, want: State) -> DownloadView {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Ok(Event::State(v)) = rx.recv().await {
+                if v.id == id && (v.state == want || v.state == State::Failed) {
+                    assert_eq!(v.state, want, "{:?}", v.error);
+                    break v;
+                }
+            }
+        }
+    })
+    .await
+    .expect("timed out")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_torrent_seeds_until_stopped_or_removed() {
+    let (seed_dir, dl, data) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (_session, torrent, addr) = seeder(seed_dir.path()).await;
+    let cfg = Config {
+        download_dir: dl.path().into(),
+        data_dir: Some(data.path().into()),
+        torrent_dht: false,
+        torrent_ratio: 10.0,
+        torrent_seed_minutes: 0,
+        max_active: 1,
+        ..Default::default()
+    };
+    let (h, mut rx) = Engine::start(cfg);
+    let list = || Source {
+        magnet: None,
+        bytes: Some(torrent.clone()),
+        peers: vec![addr],
+    };
+    let info = h.torrent_info(list()).await.unwrap();
+    let add = || request(&info, None, vec![addr], None, None);
+
+    let id = h.add(add()).await.unwrap();
+    let v = state_of(&mut rx, id, State::Completed).await;
+    assert!(v.seeding.is_some());
+    // Progress events carry the upload figures.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Progress(items)) = rx.recv().await {
+                if items.iter().any(|p| p.id == id && p.seeding.is_some()) {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("no seeding progress");
+
+    // Seeding doesn't use up a download slot.
+    let base = format!(
+        "http://{}",
+        test_server::serve(([127, 0, 0, 1], 0).into()).await
+    );
+    let other = h
+        .add(AddRequest {
+            url: format!("{base}/file/1000"),
+            start: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    state_of(&mut rx, other, State::Completed).await;
+
+    h.stop_seeding(vec![id]).unwrap();
+    let v = state_of(&mut rx, id, State::Completed).await;
+    assert!(v.seeding.is_none());
+
+    // Add it again, then remove it while it seeds: it must leave the session too.
+    h.remove(vec![id], true).unwrap();
+    let id = h.add(add()).await.unwrap();
+    let v = state_of(&mut rx, id, State::Completed).await;
+    assert!(v.seeding.is_some());
+    let folder = dl.path().join(&v.file_name);
+    h.remove(vec![id], true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // Listing its files is refused for as long as the session still has it.
+        while h.torrent_info(list()).await.is_err() || folder.exists() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("still in the session, or its files are still there");
+    h.shutdown().await;
 }
 
 #[tokio::test]

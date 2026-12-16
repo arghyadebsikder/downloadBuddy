@@ -46,6 +46,7 @@ interface S {
   pause(ids: string[]): Promise<void>;
   resume(ids: string[]): Promise<void>;
   remove(ids: string[], deleteFile: boolean): Promise<void>;
+  stopSeeding(ids: string[]): Promise<void>;
   saveSettings(s: Settings): Promise<void>;
   setSpeedLimit(rate: number | null): Promise<void>;
 }
@@ -147,6 +148,9 @@ export const useDownloads = create<S>((set, get) => ({
   },
   async remove(ids, deleteFile) {
     await api.remove(ids, deleteFile).catch((e) => get().toast("error", errText(e)));
+  },
+  async stopSeeding(ids) {
+    await api.stopSeeding(ids).catch((e) => get().toast("error", errText(e)));
   },
   async saveSettings(s) {
     const saved = await api.setSettings(s);

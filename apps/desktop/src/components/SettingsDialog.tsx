@@ -59,6 +59,10 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <label htmlFor="s-ratio">Torrents: keep uploading until this ratio (0 = don't upload after finishing)</label>
         <input id="s-ratio" type="number" min={0} max={100} step={0.1} value={s.torrentRatio} onChange={(e) => set("torrentRatio", Math.max(0, +e.target.value || 0))} />
       </div>
+      <div className="field">
+        <label htmlFor="s-seed">Torrents: stop seeding after (minutes, 0 = no time limit)</label>
+        <input id="s-seed" type="number" min={0} value={s.torrentSeedMinutes} onChange={(e) => set("torrentSeedMinutes", Math.max(0, Math.floor(+e.target.value || 0)))} />
+      </div>
       <div className="field check"><label><input type="checkbox" checked={s.torrentDht} onChange={(e) => set("torrentDht", e.target.checked)} /> Torrents: find peers without a tracker (DHT)</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.autoResume} onChange={(e) => set("autoResume", e.target.checked)} /> Continue unfinished downloads when the app starts</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.keepAwake} onChange={(e) => set("keepAwake", e.target.checked)} /> Keep the computer awake while downloading</label></div>

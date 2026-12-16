@@ -50,10 +50,10 @@ const ICON: Record<State, ReactNode> = {
 };
 
 /** Icon + text, so state never relies on colour alone. */
-export function StatusBadge({ state, detail }: { state: State; detail?: string }) {
+export function StatusBadge({ state, detail, icon }: { state: State; detail?: string; icon?: ReactNode }) {
   return (
     <span className="badge" style={{ "--c": COLOR[state] } as React.CSSProperties} title={detail}>
-      {ICON[state]}
+      {icon ?? ICON[state]}
       {detail ?? LABEL[state]}
     </span>
   );

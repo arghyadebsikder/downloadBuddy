@@ -1,12 +1,16 @@
 //! Decides what a link is: a plain file, a stream, a video page or a playlist, and builds the
 //! download request for the choice the user made.
 use super::ytdlp::{self, MediaInfo, MediaSpec, Parsed, PlaylistInfo, Tools};
+use super::MediaBackend;
 use crate::error::{BuddyError, Result};
 use crate::http::{self, naming};
 use crate::stream::{self, Net, StreamInfo, StreamSpec};
 use crate::types::{AddRequest, Kind};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -46,6 +50,7 @@ async fn stream_resolution(
 pub async fn resolve(
     client: &reqwest::Client,
     data_dir: Option<&Path>,
+    backend: Option<&Arc<dyn MediaBackend>>,
     url: &str,
     headers: &[(String, String)],
     playlist: bool,
@@ -71,7 +76,7 @@ pub async fn resolve(
             }
         }
     }
-    let Some(tools) = Tools::find(data_dir) else {
+    let Some(tools) = Tools::find(data_dir, backend) else {
         return Ok(Resolution::ToolsMissing {
             tool: "yt-dlp".into(),
         });

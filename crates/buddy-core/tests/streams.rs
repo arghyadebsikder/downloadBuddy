@@ -362,6 +362,18 @@ async fn stop_recording_keeps_the_file() {
     );
     req.file_name = Some("rec.ts".into());
     let id = h.add(req).await.unwrap();
+    // It only turns out to be live once the playlist is read: the listeners must still hear it.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::State(v)) = rx.recv().await {
+                if v.live {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("never announced as live");
     tokio::time::sleep(Duration::from_millis(3200)).await;
     let v = h.list().await.remove(0);
     assert!(v.live, "shows as live");

@@ -80,6 +80,8 @@ pub enum TaskMsg {
     Exit(DownloadId, Outcome),
     /// A stream or media task started working.
     Running(DownloadId),
+    /// A finished torrent stopped uploading.
+    SeedEnded(DownloadId),
     Online,
 }
 

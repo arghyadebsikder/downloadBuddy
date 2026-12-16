@@ -45,12 +45,23 @@ fn bad(id: &Value, m: &str) -> Value {
     err(id, "E_BAD_REQUEST", m)
 }
 
+fn long(s: &str, n: usize) -> bool {
+    s.len() > n || s.chars().any(|ch| ch.is_control())
+}
+
+fn is_magnet(url: &str) -> bool {
+    url.starts_with("magnet:?") && !long(url, 8192)
+}
+
 /// Rejects anything that isn't a plain http(s) request with sane field sizes.
 pub fn validate(c: &mut RequestContext) -> Result<(), String> {
-    let long = |s: &str, n: usize| s.len() > n || s.chars().any(|ch| ch.is_control());
     if c.url.len() > 8192 || http::check_url(&c.url).is_err() {
         return Err("The link must be a web address (http or https).".into());
     }
+    validate_fields(c)
+}
+
+fn validate_fields(c: &mut RequestContext) -> Result<(), String> {
     for u in [&c.final_url, &c.referrer].into_iter().flatten() {
         if u.len() > 8192 {
             return Err("A link is too long.".into());
@@ -144,7 +155,11 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                         json!({ "accepted": true, "downloadId": dl.to_string(), "refreshed": refreshed }),
                     )
                 }
-                CaptureDecision::Asked => {
+                CaptureDecision::Asked { torrent } => {
+                    // The browser's type can be generic: tell the dialog what the probe found.
+                    if torrent {
+                        rc.mime = Some("application/x-bittorrent".into());
+                    }
                     ctx.hooks.open_add(rc);
                     ok(&id, json!({ "accepted": true }))
                 }
@@ -158,7 +173,13 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
             let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
                 return bad(&id, "Malformed add request.");
             };
-            if let Err(m) = validate(&mut rc) {
+            // A magnet link can't be captured or probed, but the app can be asked to open it.
+            let checked = if is_magnet(&rc.url) {
+                validate_fields(&mut rc)
+            } else {
+                validate(&mut rc)
+            };
+            if let Err(m) = checked {
                 return bad(&id, &m);
             }
             ctx.hooks.open_add(rc);

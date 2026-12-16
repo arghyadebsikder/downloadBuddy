@@ -34,6 +34,8 @@ pub struct Config {
     pub ytdlp_auto_update: bool,
     /// Keep uploading a finished torrent until this much times its size is sent (0 = don't).
     pub torrent_ratio: f32,
+    /// Stop uploading after this many minutes even if the ratio isn't reached (0 = no limit).
+    pub torrent_seed_minutes: u32,
     /// Find torrent peers without a tracker.
     pub torrent_dht: bool,
     /// Timed rules for the queue.
@@ -43,11 +45,20 @@ pub struct Config {
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
+    /// The FFmpeg to join streams with, when it isn't one the tools lookup can find (Android).
+    #[serde(skip)]
+    pub ffmpeg_path: Option<PathBuf>,
+    /// Extra environment for it, such as LD_LIBRARY_PATH.
+    #[serde(skip)]
+    pub ffmpeg_env: Vec<(String, String)>,
+    /// A hold already in force when the engine starts (see `set_hold`), so nothing starts first.
+    #[serde(skip)]
+    pub hold: Option<String>,
 }
 
 /// File types the browser extension captures by default.
 pub fn default_capture_extensions() -> Vec<String> {
-    "zip rar 7z gz tgz bz2 xz tar iso img exe msi dmg pkg deb rpm apk appimage mp4 mkv avi mov webm flv wmv mp3 flac wav m4a aac ogg pdf epub doc docx xls xlsx ppt pptx"
+    "zip rar 7z gz tgz bz2 xz tar iso img exe msi dmg pkg deb rpm apk appimage mp4 mkv avi mov webm flv wmv mp3 flac wav m4a aac ogg pdf epub doc docx xls xlsx ppt pptx torrent"
         .split(' ')
         .map(String::from)
         .collect()
@@ -82,10 +93,14 @@ impl Default for Config {
             media_cookies: true,
             ytdlp_auto_update: true,
             torrent_ratio: 1.0,
+            torrent_seed_minutes: 60,
             torrent_dht: true,
             schedules: vec![],
             start_with_system: false,
             data_dir: None,
+            ffmpeg_path: None,
+            ffmpeg_env: vec![],
+            hold: None,
         }
     }
 }

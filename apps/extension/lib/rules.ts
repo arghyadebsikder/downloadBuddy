@@ -52,12 +52,23 @@ export function shouldCapture(c: Candidate, s: Settings, now = Date.now()): bool
   }
   if (s.excludedSites.some((p) => siteMatches(host, p))) return false;
   const ext = extensionOf(c.filename ?? "") || extensionOf(pathOf(url));
+  // Torrent files are tiny and only useful in the app: size and the type list don't apply.
+  if (ext === "torrent" || /^application\/x-bittorrent/i.test(c.mime ?? "")) return true;
   if (ext && s.extensions.includes(ext)) return true;
   if (PAGES.has(ext) || s.minSizeBytes <= 0) return false;
   // Firefox (and chunked replies) don't know the size yet: the app checks it and decides.
   const size = c.fileSize ?? -1;
   if (size < 0) return !/^(text\/html|application\/xhtml)/i.test(c.mime ?? "");
   return size >= s.minSizeBytes;
+}
+
+export const isMagnet = (u: string) => /^magnet:\?/i.test(u);
+
+/** Should a magnet link clicked on this site go to the app? */
+export function takesMagnets(host: string, s: Settings, incognito: boolean, now = Date.now()): boolean {
+  if (!s.captureMagnets || !s.captureEnabled || (s.pausedUntil != null && now < s.pausedUntil)) return false;
+  if (incognito && !s.capturePrivate) return false;
+  return !s.excludedSites.some((p) => siteMatches(host, p));
 }
 
 export interface CookieLike {

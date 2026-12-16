@@ -1,0 +1,9 @@
+[package]
+name = "uniffi-bindgen"
+version = "0.5.0"
+edition = "2021"
+publish = false
+
+# Generates buddy-ffi's Kotlin bindings (same UniFFI version as the library).
+[dependencies]
+uniffi = { version = "0.33", features = ["cli"] }

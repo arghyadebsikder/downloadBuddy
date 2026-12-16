@@ -1,4 +1,5 @@
 import { browser } from "wxt/browser";
+import { intentLink, MOBILE } from "@/lib/protocol";
 
 /** A "Download" button that appears on a playing video when the mouse is over it. */
 export default defineContentScript({
@@ -20,6 +21,7 @@ export default defineContentScript({
     pill.style.cssText = "all:initial;font:600 13px system-ui,sans-serif;color:#fff;background:#2563eb;padding:6px 12px;border-radius:999px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.4)";
     root.append(pill);
     let hideTimer = 0;
+    let fallback = ""; // mobile: the app couldn't be reached, so the next tap opens it
     const show = (v: HTMLVideoElement) => {
       const r = v.getBoundingClientRect();
       host.style.left = `${Math.max(4, Math.min(innerWidth - 120, r.right - 120))}px`;
@@ -33,12 +35,43 @@ export default defineContentScript({
     pill.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (fallback) {
+        location.href = fallback;
+        fallback = "";
+        pill.textContent = "⬇ Download";
+        return;
+      }
       pill.textContent = "Sending…";
-      void browser.runtime.sendMessage({ type: "grab", pageUrl: location.href, title: document.title }).then(() => {
+      void browser.runtime.sendMessage({ type: "grab", pageUrl: location.href, title: document.title }).then((ok) => {
+        if (MOBILE && !ok) {
+          fallback = intentLink(location.href);
+          pill.textContent = "Open in app";
+          return;
+        }
         pill.textContent = "✓ Sent";
         setTimeout(() => ((pill.textContent = "⬇ Download"), (host.style.display = "none")), 1200);
       });
     });
+
+    const videoAt = (x: number, y: number) => document.elementsFromPoint(x, y).find((el): el is HTMLVideoElement => el instanceof HTMLVideoElement);
+    const reveal = (v: HTMLVideoElement) => {
+      const r = v.getBoundingClientRect();
+      if (r.width < 200 || r.height < 120) return;
+      if (!host.isConnected) document.documentElement.append(host);
+      show(v);
+    };
+    if (MOBILE) {
+      // Touch screens have no mouse to move over the video.
+      document.addEventListener("play", (e) => enabled && e.target instanceof HTMLVideoElement && reveal(e.target), true);
+      document.addEventListener(
+        "touchstart",
+        (e) => {
+          const v = enabled && videoAt(e.touches[0].clientX, e.touches[0].clientY);
+          if (v) reveal(v);
+        },
+        { passive: true },
+      );
+    }
 
     let last = 0;
     document.addEventListener(
@@ -46,12 +79,8 @@ export default defineContentScript({
       (e) => {
         if (!enabled || Date.now() - last < 150) return;
         last = Date.now();
-        const v = document.elementsFromPoint(e.clientX, e.clientY).find((el): el is HTMLVideoElement => el instanceof HTMLVideoElement);
-        if (!v) return;
-        const r = v.getBoundingClientRect();
-        if (r.width < 200 || r.height < 120) return;
-        if (!host.isConnected) document.documentElement.append(host);
-        show(v);
+        const v = videoAt(e.clientX, e.clientY);
+        if (v) reveal(v);
       },
       { passive: true },
     );

@@ -2,17 +2,17 @@
 use crate::error::{BuddyError, Result};
 use crate::http::task::Outcome;
 use crate::stream::run::Progress;
-use crate::types::{AddRequest, Kind};
+use crate::types::{AddRequest, Kind, SeedStats};
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListenerOptions, ManagedTorrent, Session,
-    SessionOptions,
+    dht::DhtPersistenceConfig, AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig,
+    ListenerOptions, ManagedTorrent, Session, SessionOptions,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{atomic::Ordering::Relaxed, Arc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
@@ -63,17 +63,23 @@ impl Torrents {
         self.session
             .get_or_try_init(|| async {
                 std::fs::create_dir_all(folder)?;
-                let mut o = SessionOptions {
-                    disable_local_service_discovery: !dht,
+                let o = SessionOptions {
+                    // On Android it would need a multicast lock.
+                    disable_local_service_discovery: !dht || cfg!(target_os = "android"),
                     listen: Some(ListenerOptions {
                         listen_addr: (Ipv4Addr::UNSPECIFIED, 0).into(),
                         ..Default::default()
                     }),
+                    // Kept with our own data: the default place isn't writable everywhere.
+                    dht: dht.then(|| DhtSessionConfig {
+                        persistence: Some(DhtPersistenceConfig {
+                            config_filename: Some(folder.join("dht.json")),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 };
-                if !dht {
-                    o.dht = None;
-                }
                 Session::new_with_opts(folder.into(), o).await.map_err(err)
             })
             .await
@@ -189,21 +195,32 @@ pub struct TorrentJob {
     pub file_name: String,
     /// Stop uploading once this much times the size has been sent (0 = don't upload after finishing).
     pub ratio: f32,
+    /// Stop uploading after this long, whatever the ratio (0 = no limit).
+    pub seed_minutes: u32,
     pub rate: Option<u64>,
     pub dht: bool,
     pub session_dir: PathBuf,
     pub prog: Arc<Progress>,
 }
 
-pub async fn run(torrents: Arc<Torrents>, job: TorrentJob, cancel: CancellationToken) -> Outcome {
+/// Downloads the torrent. When it should keep uploading afterwards, also returns the `Seeder`
+/// to run once the download has been reported.
+pub async fn run(
+    torrents: Arc<Torrents>,
+    job: TorrentJob,
+    cancel: CancellationToken,
+) -> (Outcome, Option<Seeder>) {
     match run_inner(&torrents, &job, &cancel).await {
-        Ok(Some(size)) => Outcome::Completed {
-            file_name: job.file_name,
-            size,
-            checksum_actual: None,
-        },
-        Ok(None) => Outcome::Paused(vec![]),
-        Err(e) => Outcome::Failed(e, vec![]),
+        Ok(Some((size, seeder))) => (
+            Outcome::Completed {
+                file_name: job.file_name,
+                size,
+                checksum_actual: None,
+            },
+            seeder,
+        ),
+        Ok(None) => (Outcome::Paused(vec![]), None),
+        Err(e) => (Outcome::Failed(e, vec![]), None),
     }
 }
 
@@ -211,7 +228,7 @@ async fn run_inner(
     t: &Torrents,
     j: &TorrentJob,
     cancel: &CancellationToken,
-) -> Result<Option<u64>> {
+) -> Result<Option<(u64, Option<Seeder>)>> {
     j.prog.set_stage(Some("Looking for peers..."));
     let session = t.session(&j.session_dir, j.dht).await?;
     let source = Source {
@@ -297,23 +314,68 @@ async fn run_inner(
         }
     };
     j.prog.set_stage(None);
-    if j.ratio > 0.0 {
-        tokio::spawn(seed(
+    let seeder = if j.ratio > 0.0 {
+        *j.prog.seed.lock().unwrap() = Some(SeedStats::default());
+        Some(Seeder {
             session,
             id,
             handle,
-            (size as f64 * j.ratio as f64) as u64,
-        ));
+            size,
+            ratio: j.ratio,
+            minutes: j.seed_minutes,
+            prog: j.prog.clone(),
+        })
     } else {
         let _ = session.delete(id.into(), false).await;
-    }
-    Ok(Some(size))
+        None
+    };
+    Ok(Some((size, seeder)))
 }
 
-/// Keeps uploading until the ratio is reached (or the torrent is removed).
-async fn seed(session: Arc<Session>, id: usize, handle: Arc<ManagedTorrent>, goal: u64) {
-    while handle.stats().uploaded_bytes < goal && session.get(id.into()).is_some() {
-        tokio::time::sleep(Duration::from_secs(5)).await;
+/// A finished torrent that is still uploading.
+pub struct Seeder {
+    session: Arc<Session>,
+    id: usize,
+    handle: Arc<ManagedTorrent>,
+    size: u64,
+    ratio: f32,
+    minutes: u32,
+    prog: Arc<Progress>,
+}
+
+impl Seeder {
+    /// Uploads until the ratio or the time limit is reached, or `cancel` fires, then takes the
+    /// torrent out of the session.
+    pub async fn run(self, cancel: CancellationToken) {
+        let started = Instant::now();
+        let limit = Duration::from_secs(u64::from(self.minutes) * 60);
+        let goal = (self.size as f64 * f64::from(self.ratio)) as u64;
+        let (mut at, mut sent) = (started, self.handle.stats().uploaded_bytes);
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+            let s = self.handle.stats();
+            let now = Instant::now();
+            let up_speed = (s.uploaded_bytes.saturating_sub(sent) as f64
+                / now.duration_since(at).as_secs_f64().max(0.001))
+                as u64;
+            (at, sent) = (now, s.uploaded_bytes);
+            *self.prog.seed.lock().unwrap() = Some(SeedStats {
+                uploaded: sent,
+                ratio: (sent as f64 / self.size.max(1) as f64) as f32,
+                up_speed,
+                peers: s.live.as_ref().map_or(0, |l| l.snapshot.peer_stats.live),
+            });
+            if sent >= goal
+                || (self.minutes > 0 && started.elapsed() >= limit)
+                || s.error.is_some()
+                || self.session.get(self.id.into()).is_none()
+            {
+                break;
+            }
+        }
+        let _ = self.session.delete(self.id.into(), false).await;
     }
-    let _ = session.delete(id.into(), false).await;
 }

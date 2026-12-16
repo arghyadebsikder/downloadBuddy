@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../lib/protocol";
-import { cookieHeader, extensionOf, shouldCapture, siteMatches } from "../lib/rules";
+import { cookieHeader, extensionOf, isMagnet, shouldCapture, siteMatches, takesMagnets } from "../lib/rules";
 
 const S = { ...DEFAULT_SETTINGS };
 const cap = (c: Parameters<typeof shouldCapture>[0], s = S) => shouldCapture(c, s, 1_000);
@@ -38,6 +38,23 @@ describe("shouldCapture", () => {
     expect(cap({ url: "https://files.mybank.com/a.zip" }, { ...S, excludedSites: ["*.mybank.com"] })).toBe(false);
     expect(cap({ url: "https://mybank.com/a.zip" }, { ...S, excludedSites: ["*.mybank.com"] })).toBe(false);
     expect(cap({ url: "https://notmybank.com/a.zip" }, { ...S, excludedSites: ["mybank.com"] })).toBe(true);
+  });
+  it("captures torrent files of any size, but not when off or excluded", () => {
+    const t = { url: "https://h/a.torrent", fileSize: 900 };
+    expect(cap(t, { ...S, extensions: [] })).toBe(true);
+    expect(cap({ url: "https://h/dl?id=3", mime: "application/x-bittorrent", fileSize: 900 })).toBe(true);
+    expect(cap(t, { ...S, captureEnabled: false })).toBe(false);
+    expect(cap(t, { ...S, excludedSites: ["h"] })).toBe(false);
+  });
+  it("takes magnet links unless turned off, paused or excluded", () => {
+    expect(isMagnet("magnet:?xt=urn:btih:ab")).toBe(true);
+    expect(isMagnet("https://h/magnet:?x")).toBe(false);
+    expect(takesMagnets("h", S, false, 1_000)).toBe(true);
+    expect(takesMagnets("h", { ...S, captureMagnets: false }, false, 1_000)).toBe(false);
+    expect(takesMagnets("h", { ...S, captureEnabled: false }, false, 1_000)).toBe(false);
+    expect(takesMagnets("h", { ...S, pausedUntil: 5_000 }, false, 1_000)).toBe(false);
+    expect(takesMagnets("h", S, true, 1_000)).toBe(false);
+    expect(takesMagnets("a.h.com", { ...S, excludedSites: ["h.com"] }, false, 1_000)).toBe(false);
   });
   it("helpers", () => {
     expect(extensionOf("a/b\\Report.FINAL.PDF")).toBe("pdf");

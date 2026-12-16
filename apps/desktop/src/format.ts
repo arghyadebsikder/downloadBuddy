@@ -38,6 +38,10 @@ export const isLink = (s: string) => /^https?:\/\/\S+$/i.test(s.trim());
 /** A magnet link, or a link or path ending in .torrent. */
 export const isTorrent = (s: string) => /^magnet:\?\S+$/i.test(s.trim()) || /\.torrent(\?\S*)?$/i.test(s.trim());
 
+/** A torrent file by its type or name, whatever the link looks like. */
+export const isTorrentFile = (mime?: string | null, name?: string | null) =>
+  /^application\/x-bittorrent/i.test(mime ?? "") || /\.torrent$/i.test(name ?? "");
+
 /** "Retrying in 12 s" style countdown from an absolute unix time. */
 export const secondsUntil = (ts: number | null, now = Date.now() / 1000) => (ts == null ? null : Math.max(0, Math.ceil(ts - now)));
 

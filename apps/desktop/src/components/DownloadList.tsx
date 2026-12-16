@@ -37,6 +37,7 @@ export function DownloadList({ onAskRemove, onRefresh, onDetails }: Props) {
     if (["paused", "failed", "waiting"].includes(it.state)) m.push({ label: it.state === "failed" ? "Retry" : it.state === "waiting" ? "Retry now" : "Resume", run: () => st.resume(sel) });
     if (it.state === "linkExpired") m.push({ label: "Refresh link…", run: () => onRefresh(id) });
     if (it.state === "completed") m.push({ label: "Open", run: () => api.openFile(id) });
+    if (it.seeding) m.push({ label: "Stop seeding", run: () => st.stopSeeding(sel.filter((i) => items[i]?.seeding)) });
     if (it.fileName) m.push({ label: "Show in folder", run: () => api.showInFolder(id) });
     if (it.state === "queued") {
       m.push({ label: "Move to top", run: () => move(sel, order.find((o) => items[o].state === "queued" && !sel.includes(o)) ?? null) });

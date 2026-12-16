@@ -10,8 +10,10 @@ pub enum CaptureDecision {
         file_name: String,
         refreshed: bool,
     },
-    /// The user asked to be consulted first: the Add dialog opens instead.
-    Asked,
+    /// A torrent, or the user asked to be consulted first: the Add dialog opens instead.
+    Asked {
+        torrent: bool,
+    },
     Rejected {
         code: &'static str,
         reason: String,
@@ -58,6 +60,17 @@ pub async fn evaluate_capture(
         };
     }
 
+    // A torrent isn't kept as a file: the app asks which of its files to get.
+    let torrent = |s: &str| s.to_ascii_lowercase().ends_with(".torrent");
+    if [&probe.mime, &rc.mime].into_iter().flatten().any(|m| {
+        m.to_ascii_lowercase()
+            .starts_with("application/x-bittorrent")
+    }) || torrent(&probe.base_name)
+        || rc.file_name.as_deref().is_some_and(torrent)
+    {
+        return CaptureDecision::Asked { torrent: true };
+    }
+
     // The browser couldn't tell the size (Firefox, chunked replies): apply the size and type rules here.
     if rc.size.is_none() {
         let ext = std::path::Path::new(&probe.base_name)
@@ -101,7 +114,7 @@ pub async fn evaluate_capture(
     }
 
     if ask {
-        return CaptureDecision::Asked;
+        return CaptureDecision::Asked { torrent: false };
     }
     match engine.add(add_request(rc)).await {
         Ok(id) => CaptureDecision::Accepted {

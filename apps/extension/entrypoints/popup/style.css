@@ -1,6 +1,9 @@
 :root { color-scheme: light dark; font: 13px/1.45 system-ui, "Segoe UI", sans-serif; }
 body { margin: 0; width: 340px; min-height: 160px; max-height: 420px; }
 .p { padding: 14px; }
+body.mobile { width: auto; max-height: none; font-size: 15px; }
+a.button { display: inline-block; padding: 8px 14px; border-radius: 8px; text-decoration: none; }
+a.button.primary { background: #2563eb; color: #fff; }
 header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 h2 { font-size: 14px; margin: 4px 0; }
 .muted { color: #8a8f98; }

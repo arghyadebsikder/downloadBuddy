@@ -26,6 +26,7 @@ export const api = {
   mediaAddPlaylist: (entries: [string, string][], spec: MediaSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string[]>("media_add_playlist", { entries, spec, ...o }),
   streamAdd: (url: string, spec: StreamSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string>("stream_add", { url, spec, ...o }),
   stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
+  stopSeeding: (ids: string[]) => invoke<void>("stop_seeding", { ids }),
   toolsStatus: () => invoke<ToolStatus[]>("tools_status"),
   toolsInstall: (tool: string) => invoke<ToolStatus[]>("tools_install", { tool }),
   torrentInfo: (source: string) => invoke<TorrentInfo>("torrent_info", { source }),

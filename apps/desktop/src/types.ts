@@ -1,5 +1,5 @@
 export type State = "queued" | "probing" | "downloading" | "verifying" | "waiting" | "linkExpired" | "paused" | "completed" | "failed";
-export type WaitReason = "retry" | "network" | "diskSpace";
+export type WaitReason = "retry" | "network" | "diskSpace" | "constraint";
 export type Category = "video" | "music" | "documents" | "compressed" | "programs" | "images" | "other";
 
 export interface ErrorInfo {
@@ -34,6 +34,17 @@ export interface DownloadView {
   stage: string | null;
   thumbnail: string | null;
   live: boolean;
+  /** Present only while a finished torrent is still uploading. */
+  seeding?: Seeding;
+  /** Content URI of the published file (Android). */
+  location?: string;
+}
+
+export interface Seeding {
+  uploaded: number;
+  ratio: number;
+  upSpeed: number;
+  peers: number;
 }
 
 export interface ProgressItem {
@@ -44,6 +55,7 @@ export interface ProgressItem {
   speed: number;
   etaSecs: number | null;
   connectionsActive: number;
+  seeding?: Seeding;
 }
 
 export interface Segment {
@@ -110,6 +122,8 @@ export interface Settings {
   ytdlpAutoUpdate: boolean;
   torrentRatio: number;
   torrentDht: boolean;
+  /** 0 = no time limit. */
+  torrentSeedMinutes: number;
   schedules: Schedule[];
   startWithSystem: boolean;
 }

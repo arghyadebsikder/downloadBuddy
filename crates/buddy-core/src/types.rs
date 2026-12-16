@@ -38,6 +38,8 @@ pub enum WaitReason {
     Retry,
     Network,
     DiskSpace,
+    /// Held back by the app (waiting for Wi-Fi, the charger...).
+    Constraint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -165,6 +167,9 @@ pub struct DownloadRecord {
     /// What a Stream or Media download needs besides the url (quality, format...). JSON.
     #[serde(default)]
     pub spec: Option<serde_json::Value>,
+    /// Where the finished file was published (a content URI on Android).
+    #[serde(default)]
+    pub location: Option<String>,
 }
 
 /// What the UI receives.
@@ -198,6 +203,21 @@ pub struct DownloadView {
     pub stage: Option<String>,
     pub thumbnail: Option<String>,
     pub live: bool,
+    /// Only while a finished torrent is uploading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seeding: Option<SeedStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedStats {
+    pub uploaded: u64,
+    /// Uploaded divided by the size.
+    pub ratio: f32,
+    pub up_speed: u64,
+    pub peers: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -248,6 +268,8 @@ pub struct ProgressItem {
     pub speed: u64,
     pub eta_secs: Option<u64>,
     pub connections_active: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seeding: Option<SeedStats>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

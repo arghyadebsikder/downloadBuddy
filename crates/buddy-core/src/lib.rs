@@ -1,6 +1,8 @@
 //! buddy-core: the download engine. All download logic lives here; the desktop app,
 //! the CLI and (later) Android are thin shells around it.
 pub mod awake;
+#[cfg(feature = "bridge")]
+pub mod bridge;
 pub mod capture;
 pub mod category;
 pub mod config;
@@ -27,7 +29,9 @@ pub use error::{BuddyError, ErrorInfo};
 pub use manager::Command;
 pub use types::*;
 
+use media::MediaBackend;
 use reqwest::header::HeaderMap;
+use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 /// "1.5 MB" style size text (decimal units, like the UI).
@@ -54,14 +58,27 @@ pub struct EngineHandle {
     client: reqwest::Client,
     ua: String,
     data_dir: Option<std::path::PathBuf>,
-    torrents: std::sync::Arc<torrent::Torrents>,
+    torrents: Arc<torrent::Torrents>,
     dht: bool,
+    backend: Option<Arc<dyn MediaBackend>>,
+    #[cfg(feature = "bridge")]
+    store: store::Store,
+    #[cfg(feature = "bridge")]
+    pairing: Arc<bridge::pair::Pairing>,
 }
 
 impl Engine {
     /// Spawns the manager on the current tokio runtime. With a `data_dir` downloads are saved in
     /// `buddy.db` there; without one everything lives in memory (tests, one-shot CLI use).
     pub fn start(cfg: Config) -> (EngineHandle, broadcast::Receiver<Event>) {
+        Self::start_with(cfg, None)
+    }
+
+    /// Same, with yt-dlp run by `backend` instead of started as a program.
+    pub fn start_with(
+        cfg: Config,
+        backend: Option<Arc<dyn MediaBackend>>,
+    ) -> (EngineHandle, broadcast::Receiver<Event>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let (evt, evt_rx) = broadcast::channel(4096);
         let store = match &cfg.data_dir {
@@ -84,13 +101,16 @@ impl Engine {
             data_dir: cfg.data_dir.clone(),
             torrents: Default::default(),
             dht: cfg.torrent_dht,
+            backend: backend.clone(),
+            #[cfg(feature = "bridge")]
+            store: store.clone(),
+            #[cfg(feature = "bridge")]
+            pairing: Default::default(),
         };
-        let torrents = std::sync::Arc::new(torrent::Torrents::default());
-        let handle = EngineHandle {
-            torrents: torrents.clone(),
-            ..handle
-        };
-        tokio::spawn(manager::Manager::run(cfg, store, evt, rx, torrents));
+        let torrents = handle.torrents.clone();
+        tokio::spawn(manager::Manager::run(
+            cfg, store, evt, rx, torrents, backend,
+        ));
         (handle, evt_rx)
     }
 }
@@ -235,6 +255,27 @@ impl EngineHandle {
         self.send(Command::StopRecording(id))
     }
 
+    /// Stops uploading finished torrents.
+    pub fn stop_seeding(&self, ids: Vec<DownloadId>) -> error::Result<()> {
+        self.send(Command::StopSeeding(ids))
+    }
+
+    /// While there is a reason ("wifi", "charging") nothing runs; `None` releases it.
+    pub fn set_hold(&self, reason: Option<String>) -> error::Result<()> {
+        self.send(Command::SetHold(reason))
+    }
+
+    /// Tells the engine the network came or went, so it needn't find out by polling.
+    pub fn network_changed(&self, online: bool) -> error::Result<()> {
+        self.send(Command::NetworkChanged(online))
+    }
+
+    /// Records where a finished file was published, after moving it away: removing the download
+    /// then leaves its old path alone, and deleting the published copy is the caller's job.
+    pub fn set_location(&self, id: DownloadId, uri: Option<String>) -> error::Result<()> {
+        self.send(Command::SetLocation { id, uri })
+    }
+
     /// What a link is: a file, a stream, a video page, a playlist...
     pub async fn resolve(
         &self,
@@ -245,6 +286,7 @@ impl EngineHandle {
         media::resolver::resolve(
             &self.client,
             self.data_dir.as_deref(),
+            self.backend.as_ref(),
             url,
             headers,
             playlist,

@@ -24,6 +24,23 @@ impl Preset {
         }
     }
 
+    /// For a live stream: HLS first because that is what FFmpeg can record. One format with both
+    /// picture and sound if there is one, else FFmpeg records the two tracks into one file.
+    pub fn live_selector(self) -> String {
+        let h = match self {
+            Preset::AudioMp3 | Preset::AudioM4a => {
+                return "ba[protocol^=m3u8]/b[protocol^=m3u8]/ba/b".into()
+            }
+            Preset::Best => String::new(),
+            Preset::P1080 => "[height<=1080]".into(),
+            Preset::P720 => "[height<=720]".into(),
+            Preset::P480 => "[height<=480]".into(),
+        };
+        format!(
+            "b{h}[protocol^=m3u8]/bv*{h}[protocol^=m3u8]+ba[protocol^=m3u8]/b{h}/bv*{h}+ba/b/bv*+ba"
+        )
+    }
+
     pub fn audio_format(self) -> Option<&'static str> {
         match self {
             Preset::AudioMp3 => Some("mp3"),
@@ -59,5 +76,9 @@ mod tests {
         assert_eq!(Preset::P720.ext("mp4"), "mp4");
         assert_eq!(Preset::AudioM4a.ext("mp4"), "m4a");
         assert_eq!(Preset::for_height(Some(720)), Preset::P720);
+        // Some live streams have no format with both picture and sound.
+        assert!(Preset::Best
+            .live_selector()
+            .contains("/bv*[protocol^=m3u8]+ba"));
     }
 }

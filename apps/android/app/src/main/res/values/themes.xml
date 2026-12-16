@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.Buddy" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+
+    <!-- The share sheet sits over the app that shared. -->
+    <style name="Theme.Buddy.Share" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

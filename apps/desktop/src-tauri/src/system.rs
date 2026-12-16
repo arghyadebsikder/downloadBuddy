@@ -12,8 +12,8 @@ pub fn torrent_arg(args: &[String]) -> Option<String> {
         .cloned()
 }
 
-/// A magnet link, a .torrent file on disk, or a web link to one.
-pub async fn torrent_source(s: &str) -> Result<Source, String> {
+/// A magnet link, a .torrent file on disk, or a web link to one (fetched with `headers`).
+pub async fn torrent_source(s: &str, headers: &[(String, String)]) -> Result<Source, String> {
     let s = s.trim();
     let mut out = Source {
         magnet: None,
@@ -23,7 +23,12 @@ pub async fn torrent_source(s: &str) -> Result<Source, String> {
     if s.starts_with("magnet:") {
         out.magnet = Some(s.into());
     } else if s.starts_with("http://") || s.starts_with("https://") {
-        let r = reqwest::get(s).await.and_then(|r| r.error_for_status());
+        let r = reqwest::Client::new()
+            .get(s)
+            .headers(buddy_core::http::header_map(headers))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status());
         let r = r.map_err(|e| format!("Couldn't get the .torrent file: {e}"))?;
         if r.content_length().is_some_and(|n| n > MAX_TORRENT) {
             return Err("That file is too big to be a .torrent file.".into());

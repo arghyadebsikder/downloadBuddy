@@ -1,6 +1,6 @@
 //! Desktop shell: thin Tauri commands around buddy-core, an event forwarder, tray and window handling.
 use buddy_core::ipc::{
-    handlers::{Ctx, Hooks},
+    handlers::{headers_of, Ctx, Hooks},
     protocol::{AddBatch, RequestContext},
     server::IpcHandle,
 };
@@ -30,6 +30,8 @@ struct App {
     ctx: Arc<Ctx>,
     /// A magnet link or .torrent file the app was started with, until the window asks for it.
     opened: Mutex<Option<String>>,
+    /// Request headers a browser sent with a web link, for fetching a .torrent behind a sign-in.
+    link_headers: Mutex<HashMap<String, Vec<(String, String)>>>,
     /// Bumped to cancel a pending "sleep / shut down when done".
     finish_round: std::sync::atomic::AtomicU64,
 }
@@ -43,6 +45,16 @@ impl Hooks for UiHooks {
         let _ = self.0.emit("buddy://navigate", json!({ "view": view }));
     }
     fn open_add(&self, req: RequestContext) {
+        let headers = headers_of(
+            req.cookies.as_deref(),
+            req.referrer.as_deref(),
+            &req.user_agent,
+        );
+        let app = self.0.state::<App>();
+        app.link_headers
+            .lock()
+            .unwrap()
+            .insert(req.url.clone(), headers);
         show_main(&self.0);
         let _ = self.0.emit("buddy://open-add", req);
     }
@@ -271,7 +283,8 @@ async fn tools_install(
 
 #[tauri::command]
 async fn torrent_info(app: TState<'_, App>, source: String) -> R<torrent::TorrentInfo> {
-    let s = system::torrent_source(&source)
+    let headers = app.link_headers.lock().unwrap().get(source.trim()).cloned();
+    let s = system::torrent_source(&source, &headers.unwrap_or_default())
         .await
         .map_err(|m| err("E_TORRENT", m))?;
     Ok(app.engine.torrent_info(s).await?)
@@ -298,6 +311,11 @@ fn take_opened(app: TState<'_, App>) -> Option<String> {
 fn cancel_finish(app: TState<'_, App>) {
     app.finish_round
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn stop_seeding(app: TState<'_, App>, ids: Vec<DownloadId>) -> R<()> {
+    Ok(app.engine.stop_seeding(ids)?)
 }
 
 #[tauri::command]
@@ -510,6 +528,8 @@ fn open_torrent(app: &AppHandle, source: String) {
 }
 
 fn update_window(app: &AppHandle, items: &[ProgressItem], sizes: &HashMap<DownloadId, u64>) {
+    // Finished torrents that are still uploading aren't progress.
+    let items: Vec<_> = items.iter().filter(|p| p.seeding.is_none()).collect();
     let (done, total, speed) = items.iter().fold((0u64, 0u64, 0u64), |a, p| {
         (
             a.0 + p.downloaded,
@@ -641,6 +661,7 @@ pub fn run() {
                 ipc: Mutex::new(None),
                 ctx: ctx.clone(),
                 opened: Mutex::new(system::torrent_arg(&std::env::args().collect::<Vec<_>>())),
+                link_headers: Default::default(),
                 finish_round: Default::default(),
             });
             forward(app.handle().clone(), rx);
@@ -723,7 +744,8 @@ pub fn run() {
             torrent_info,
             torrent_add,
             take_opened,
-            cancel_finish
+            cancel_finish,
+            stop_seeding
         ])
         .run(tauri::generate_context!())
         .expect("error while running Download Buddy");

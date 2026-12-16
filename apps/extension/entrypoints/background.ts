@@ -1,28 +1,32 @@
 import { browser } from "wxt/browser";
-import { watchDownloads } from "@/lib/capture";
+import { Bridge } from "@/lib/bridge";
+import { contextFor, watchDownloads } from "@/lib/capture";
 import { setupMenus } from "@/lib/menus";
 import { Native } from "@/lib/native";
-import type { PopupState } from "@/lib/protocol";
+import { MOBILE, type App, type PopupState } from "@/lib/protocol";
+import { isMagnet } from "@/lib/rules";
 import { grabVideo, sniffedFor, watchStreams } from "@/lib/video";
 import { adoptDefaults, getSettings, saveSettings, watchSettings } from "@/lib/settings";
 
 /** "chrome" | "edge" | "firefox" | "brave" as the app wants it. */
 function detectBrowser(): string {
   if (import.meta.env.FIREFOX) return "firefox";
-  if (/Edg\//.test(navigator.userAgent)) return "edge";
+  if (/EdgA?\//.test(navigator.userAgent)) return "edge"; // EdgA is Edge on Android
   if ((navigator as any).brave) return "brave";
   return "chrome";
 }
 
 export default defineBackground(() => {
   const browserId = detectBrowser();
-  const native = new Native(browserId, browser.runtime.getManifest().version);
+  const version = browser.runtime.getManifest().version;
+  const native: App = MOBILE ? new Bridge(browserId, version) : new Native(browserId, version);
 
   const badge = () => {
-    const n = native.status.active.length;
+    // The Android bridge is only asked while the popup is open, so its count would go stale here.
+    const n = MOBILE ? 0 : native.status.active.length;
     const on = native.connection === "connected";
-    void browser.action.setBadgeText({ text: on ? (n ? String(n) : "") : "off" });
-    void browser.action.setBadgeBackgroundColor({ color: on ? "#2563eb" : "#8a8f98" });
+    void browser.action?.setBadgeText?.({ text: on ? (n ? String(n) : "") : "off" });
+    void browser.action?.setBadgeBackgroundColor?.({ color: on ? "#2563eb" : "#8a8f98" });
   };
   native.onChange = badge;
   native.onPush = async (kind, payload) => {
@@ -40,6 +44,7 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((msg: any, _sender, respond) => {
     void (async () => {
       if (msg?.type === "getState") {
+        await native.poll?.();
         const state: PopupState = { connection: native.connection, settings: await getSettings(), status: native.status, appVersion: native.appVersion, browser: browserId };
         respond(state);
       } else if (msg?.type === "getVideos") {
@@ -52,6 +57,14 @@ export default defineBackground(() => {
         if (!tab) return respond(false);
         const r = await grabVideo(native, browserId, { id: tab.id, url: tab.url, title: tab.title, incognito: tab.incognito }, msg.type === "grabStream" ? msg.url : undefined);
         respond(r.ok);
+      } else if (msg?.type === "magnet" && isMagnet(String(msg.url))) {
+        // A clicked magnet link: false makes the page open it the usual way.
+        if (["not-installed", "version-mismatch", "not-paired"].includes(native.connection)) return respond(false);
+        const ctx = await contextFor(msg.url, { referrer: _sender.url, incognito: _sender.tab?.incognito, browserId });
+        // Short, so the click still counts as the user's if the page has to open the link itself.
+        respond((await native.request("add", ctx, 4000)).ok);
+      } else if (msg?.type === "pair") {
+        respond(native.pair ? await native.pair(String(msg.code)) : "Pairing is only used on Android.");
       } else if (msg?.type === "openApp") {
         respond((await native.request("open_app", {}, 12_000)).ok);
       } else if (msg?.type === "retry") {

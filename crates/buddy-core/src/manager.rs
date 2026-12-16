@@ -5,6 +5,7 @@ use crate::error::{BuddyError, ErrorInfo, Result};
 use crate::http::{self, naming, task::*};
 use crate::limiter::Limiter;
 use crate::media::ytdlp::{MediaJob, MediaSpec, Tools};
+use crate::media::MediaBackend;
 use crate::progress::{eta, SpeedMeter};
 use crate::retry::{classify, next_delay, ErrorClass};
 use crate::schedule::{self, Action, FinishAction};
@@ -54,6 +55,17 @@ pub enum Command {
     },
     /// Ends a live recording and keeps what was saved.
     StopRecording(DownloadId),
+    /// Stops uploading finished torrents.
+    StopSeeding(Vec<DownloadId>),
+    /// Stops everything and starts nothing while there is a reason; `None` releases it.
+    SetHold(Option<String>),
+    /// The system says the network came or went.
+    NetworkChanged(bool),
+    /// Where a finished file was published.
+    SetLocation {
+        id: DownloadId,
+        uri: Option<String>,
+    },
     SetConfig(Config),
     Schedule(Action),
     List(oneshot::Sender<Vec<DownloadView>>),
@@ -69,15 +81,23 @@ struct Run {
     finish: CancellationToken,
 }
 
+struct Seed {
+    cancel: CancellationToken,
+    prog: Arc<Progress>,
+}
+
 struct Entry {
     rec: DownloadRecord,
     run: Option<Run>,
+    seed: Option<Seed>, // a finished torrent that is still uploading
     meter: SpeedMeter,
     speed: u64,
-    restart: bool,          // resume pressed while the old task was still winding down
-    removing: Option<bool>, // remove pressed while running: delete files when the task exits
-    interrupted: bool,      // stopped by shutdown: continue on next start
+    restart: bool, // resume pressed while the old task was still winding down
+    // Remove pressed while running: what to hand `delete_files` when the task exits.
+    removing: Option<Option<bool>>,
+    interrupted: bool, // stopped by shutdown: continue on next start
     verify: Option<f32>,
+    live: bool, // the last `live` flag the listeners were told
     last_fail_bytes: u64,
     limiter: Arc<Limiter>,
 }
@@ -92,6 +112,9 @@ pub struct Manager {
     global_limit: Arc<Limiter>,
     awake: KeepAwake,
     torrents: Arc<Torrents>,
+    backend: Option<Arc<dyn MediaBackend>>,
+    /// Why nothing may run right now (waiting for Wi-Fi, the charger...).
+    hold: Option<String>,
     net_hosts: Arc<Mutex<HashSet<String>>>,
     net_running: Arc<AtomicBool>,
     online: bool,
@@ -108,9 +131,11 @@ impl Manager {
         evt: broadcast::Sender<Event>,
         mut cmd_rx: mpsc::UnboundedReceiver<Command>,
         torrents: Arc<Torrents>,
+        backend: Option<Arc<dyn MediaBackend>>,
     ) {
         let (task_tx, mut task_rx) = mpsc::unbounded_channel();
         let global_limit = Arc::new(Limiter::new(cfg.speed_limit));
+        let hold = cfg.hold.clone();
         let mut m = Manager {
             cfg,
             entries: HashMap::new(),
@@ -121,6 +146,8 @@ impl Manager {
             global_limit,
             awake: KeepAwake::default(),
             torrents,
+            backend,
+            hold,
             net_hosts: Default::default(),
             net_running: Default::default(),
             online: true,
@@ -139,6 +166,7 @@ impl Manager {
                     Some(Command::Shutdown(ack)) => {
                         for e in m.entries.values_mut() {
                             if let Some(r) = &e.run { r.cancel.cancel(); e.interrupted = true; }
+                            if let Some(s) = &e.seed { s.cancel.cancel(); }
                         }
                         m.closing = true;
                         shutdown = Some(ack);
@@ -148,7 +176,11 @@ impl Manager {
                 Some(msg) = task_rx.recv() => m.on_task(msg),
                 _ = tick.tick() => m.tick(),
             }
-            if shutdown.is_some() && m.entries.values().all(|e| e.run.is_none()) {
+            if shutdown.is_some()
+                && m.entries
+                    .values()
+                    .all(|e| e.run.is_none() && e.seed.is_none())
+            {
                 m.store.flush();
                 let _ = shutdown.take().unwrap().send(());
                 break;
@@ -206,6 +238,24 @@ impl Manager {
                 if let Some(r) = self.entries.get(&id).and_then(|e| e.run.as_ref()) {
                     r.finish.cancel();
                 }
+            }
+            Command::StopSeeding(ids) => {
+                for id in ids {
+                    if let Some(s) = self.entries.get(&id).and_then(|e| e.seed.as_ref()) {
+                        s.cancel.cancel();
+                    }
+                }
+            }
+            Command::SetHold(reason) => self.on_hold(reason),
+            Command::NetworkChanged(true) => self.on_online(),
+            Command::NetworkChanged(false) => self.set_offline(),
+            Command::SetLocation { id, uri } => {
+                let Some(e) = self.entries.get_mut(&id).filter(|e| e.removing.is_none()) else {
+                    return;
+                };
+                e.rec.location = uri;
+                self.store.save(&e.rec);
+                self.changed(id);
             }
             Command::SetConfig(c) => {
                 self.global_limit.set_rate(c.speed_limit);
@@ -317,6 +367,7 @@ impl Manager {
             source: req.source,
             kind: req.kind,
             spec: req.spec,
+            location: None,
         };
         self.insert(rec);
         let v = self.view(&self.entries[&id]);
@@ -329,7 +380,7 @@ impl Manager {
                 self.entries[&id].rec.url.split('?').next().unwrap_or("")
             ),
         );
-        if req.start_now {
+        if req.start_now && self.hold.is_none() {
             self.start_task(id);
         } else {
             self.schedule();
@@ -346,12 +397,14 @@ impl Manager {
             Entry {
                 rec,
                 run: None,
+                seed: None,
                 meter: SpeedMeter::new(0),
                 speed: 0,
                 restart: false,
                 removing: None,
                 interrupted: false,
                 verify: None,
+                live: false,
                 last_fail_bytes: 0,
                 limiter,
             },
@@ -402,14 +455,21 @@ impl Manager {
     }
 
     fn on_remove(&mut self, id: DownloadId, delete_file: bool) {
-        let Some(e) = self.entries.get_mut(&id) else {
+        // None: nothing under this name is this one's to delete any more.
+        let delete = (!self.name_reused(id)).then_some(delete_file);
+        let Some(e) = self.entries.get_mut(&id).filter(|e| e.removing.is_none()) else {
             return;
         };
         if let Some(r) = &e.run {
             r.cancel.cancel();
-            e.removing = Some(delete_file);
+        }
+        if let Some(s) = &e.seed {
+            s.cancel.cancel();
+        }
+        if e.run.is_some() || e.seed.is_some() {
+            e.removing = Some(delete); // once the files are no longer in use
         } else {
-            Self::delete_files(&e.rec, delete_file);
+            Self::delete_files(&e.rec, delete);
             self.entries.remove(&id);
         }
         self.order.retain(|i| *i != id);
@@ -418,11 +478,46 @@ impl Manager {
         self.schedule();
     }
 
-    fn delete_files(rec: &DownloadRecord, delete_final: bool) {
+    /// Whether the files under this download's name are another's by now: one added after it,
+    /// or, while this one is unfinished, one that has already been writing them.
+    fn name_reused(&self, id: DownloadId) -> bool {
+        let Some(me) = self.entries.get(&id).map(|e| &e.rec) else {
+            return false;
+        };
+        let mut later = false;
+        !me.file_name.is_empty()
+            && self.order.iter().any(|i| {
+                if *i == id {
+                    later = true;
+                    return false;
+                }
+                let o = &self.entries[i];
+                o.rec.location.is_none()
+                    && o.rec.dir == me.dir
+                    && o.rec.file_name == me.file_name
+                    && (later
+                        || me.state != State::Completed
+                            && (o.run.is_some() || !o.rec.segments.is_empty()))
+            })
+    }
+
+    fn delete_files(rec: &DownloadRecord, delete: Option<bool>) {
+        let Some(delete_final) = delete else {
+            return;
+        };
+        // A published file was moved away: its name is free and may be a newer download's by now.
+        let delete_final = delete_final && rec.location.is_none();
         if rec.kind == Kind::Torrent {
             // The folder was made for this torrent alone.
             if delete_final && !rec.file_name.is_empty() {
                 let _ = std::fs::remove_dir_all(rec.dir.join(&rec.file_name));
+            }
+            return;
+        }
+        // A finished download has no partial files: any under its name are a newer one's.
+        if rec.state == State::Completed {
+            if delete_final && !rec.file_name.is_empty() {
+                let _ = std::fs::remove_file(rec.dir.join(&rec.file_name));
             }
             return;
         }
@@ -542,7 +637,7 @@ impl Manager {
             r.size = info.size;
             r.etag = info.etag.clone();
             r.last_modified = info.last_modified.clone();
-            Self::delete_files(r, false);
+            Self::delete_files(r, Some(false));
         }
         r.url = url.trim().into();
         r.final_url = Some(info.final_url);
@@ -610,7 +705,12 @@ impl Manager {
                 let Some(e) = self.entries.get_mut(&id) else {
                     return;
                 };
-                if e.run.is_none() {
+                // Not after a pause: a late message would undo it.
+                let going = matches!(
+                    e.rec.state,
+                    State::Probing | State::Downloading | State::Verifying
+                );
+                if e.run.is_none() || !going {
                     return;
                 }
                 e.verify = Some(p);
@@ -623,23 +723,45 @@ impl Manager {
                 let _ = self.evt.send(Event::Notice { id, message });
             }
             TaskMsg::Online => self.on_online(),
+            TaskMsg::SeedEnded(id) => self.on_seed_ended(id),
             TaskMsg::Exit(id, outcome) => self.on_exit(id, outcome),
         }
     }
 
     fn on_exit(&mut self, id: DownloadId, outcome: Outcome) {
+        let held = self.hold.is_some() || self.closing;
         let Some(e) = self.entries.get_mut(&id) else {
             return;
         };
-        e.run = None;
+        let run = e.run.take();
         e.speed = 0;
         e.verify = None;
+        if matches!(outcome, Outcome::Completed { .. }) {
+            if let Some(Run {
+                cancel,
+                prog: Some(prog),
+                ..
+            }) = run
+            {
+                if prog.seed.lock().unwrap().is_some() {
+                    if held {
+                        cancel.cancel();
+                    }
+                    e.seed = Some(Seed { cancel, prog });
+                }
+            }
+        }
         if let Some(delete) = e.removing {
-            Self::delete_files(&e.rec, delete);
-            self.entries.remove(&id);
+            if e.seed.is_none() {
+                Self::delete_files(&e.rec, delete);
+                self.entries.remove(&id);
+            } else {
+                e.rec.state = State::Completed; // on_seed_ended finishes the job
+            }
             return self.schedule();
         }
-        let user_stopped = e.rec.state == State::Paused;
+        // Paused or held on purpose (a running download is in neither state).
+        let stopped = matches!(e.rec.state, State::Paused | State::Waiting);
         match outcome {
             Outcome::Completed {
                 file_name,
@@ -655,9 +777,16 @@ impl Manager {
                 e.rec.completed_at = Some(now_secs());
                 self.set_state(id, State::Completed, None);
             }
+            // Resumed while the old task was still winding down: back in the queue.
+            Outcome::Paused(segs) | Outcome::Failed(_, segs) if e.restart => {
+                if !e.rec.segments.is_empty() {
+                    e.rec.segments = segs; // (empty: a forced new link starts from zero)
+                }
+                self.set_state(id, State::Queued, None);
+            }
             Outcome::Paused(segs) => {
                 e.rec.segments = segs.clone();
-                if user_stopped {
+                if stopped {
                     self.store.checkpoint(id, segs);
                 } else {
                     // Stopped by shutdown: come back and continue on its own (if allowed).
@@ -671,7 +800,7 @@ impl Manager {
             }
             Outcome::Failed(err, segs) => {
                 e.rec.segments = segs;
-                if !user_stopped {
+                if !stopped {
                     self.on_failure(id, err);
                 }
             }
@@ -680,6 +809,78 @@ impl Manager {
             e.restart = false;
         }
         self.schedule();
+    }
+
+    fn on_seed_ended(&mut self, id: DownloadId) {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return;
+        };
+        e.seed = None;
+        if let Some(delete) = e.removing {
+            Self::delete_files(&e.rec, delete);
+            self.entries.remove(&id);
+        } else {
+            self.changed(id);
+        }
+    }
+
+    // ---------- holds ----------
+
+    fn on_hold(&mut self, reason: Option<String>) {
+        self.hold = reason;
+        if self.hold.is_some() {
+            for e in self.entries.values() {
+                if let Some(s) = &e.seed {
+                    s.cancel.cancel(); // uploading would use the same network and battery
+                }
+            }
+        } else {
+            for id in self.order.clone() {
+                let e = self.entries.get_mut(&id).unwrap();
+                if e.rec.state == State::Waiting
+                    && e.rec.wait_reason == Some(WaitReason::Constraint)
+                {
+                    e.restart = e.run.is_some();
+                    self.set_state(id, State::Queued, None);
+                }
+            }
+        }
+        self.schedule();
+    }
+
+    /// Makes everything that is running or about to wait for the hold to be released.
+    fn hold_back(&mut self) {
+        let message = match self.hold.as_deref() {
+            Some("wifi") => "Waiting for Wi-Fi.",
+            Some("charging") => "Waiting for the charger.",
+            _ => "Waiting for your download conditions.",
+        };
+        let info = ErrorInfo {
+            code: "E_CONSTRAINT".into(),
+            message: message.into(),
+        };
+        for id in self.order.clone() {
+            let e = self.entries.get_mut(&id).unwrap();
+            let affected = match e.rec.state {
+                State::Queued | State::Probing | State::Downloading | State::Verifying => true,
+                // Already held, for another reason than now.
+                State::Waiting => {
+                    e.rec.wait_reason == Some(WaitReason::Constraint)
+                        && e.rec.error.as_ref() != Some(&info)
+                }
+                _ => false,
+            };
+            if !affected {
+                continue;
+            }
+            if let Some(r) = &e.run {
+                r.cancel.cancel();
+            }
+            e.restart = false;
+            e.rec.next_retry_at = None;
+            e.rec.wait_reason = Some(WaitReason::Constraint);
+            self.set_state(id, State::Waiting, Some(info.clone()));
+        }
     }
 
     /// The error classification table of the guide, applied.
@@ -709,7 +910,7 @@ impl Manager {
                     return self.set_state(id, State::Failed, Some(err.info()));
                 }
                 e.rec.segments.clear();
-                Self::delete_files(&e.rec, false);
+                Self::delete_files(&e.rec, Some(false));
                 let _ = self.evt.send(Event::Notice {
                     id,
                     message: err.message(),
@@ -766,10 +967,7 @@ impl Manager {
                 self.net_hosts.lock().unwrap().insert(format!("{h}:{p}"));
             }
         }
-        if self.online {
-            self.online = false;
-            let _ = self.evt.send(Event::Network { online: false });
-        }
+        self.set_offline();
         if !self.net_running.swap(true, SeqCst) {
             let (hosts, running, tx) = (
                 self.net_hosts.clone(),
@@ -805,6 +1003,13 @@ impl Manager {
         }
     }
 
+    fn set_offline(&mut self) {
+        if self.online {
+            self.online = false;
+            let _ = self.evt.send(Event::Network { online: false });
+        }
+    }
+
     fn on_online(&mut self) {
         self.net_hosts.lock().unwrap().clear();
         if !self.online {
@@ -833,6 +1038,9 @@ impl Manager {
     fn schedule(&mut self) {
         if self.closing {
             return;
+        }
+        if self.hold.is_some() {
+            return self.hold_back();
         }
         let mut running = self.entries.values().filter(|e| e.run.is_some()).count();
         let mut ids: Vec<_> = self
@@ -914,10 +1122,13 @@ impl Manager {
                     user_agent: self.cfg.user_agent.clone(),
                     connect_timeout_s: self.cfg.connect_timeout_s,
                     read_timeout_s: self.cfg.read_timeout_s,
-                    ffmpeg: crate::media::tools::find(
-                        self.cfg.data_dir.as_deref(),
-                        crate::media::tools::Tool::Ffmpeg,
-                    ),
+                    ffmpeg: self.cfg.ffmpeg_path.clone().or_else(|| {
+                        crate::media::tools::find(
+                            self.cfg.data_dir.as_deref(),
+                            crate::media::tools::Tool::Ffmpeg,
+                        )
+                    }),
+                    ffmpeg_env: self.cfg.ffmpeg_env.clone(),
                     limits,
                     prog: prog.clone(),
                     finish: finish.clone(),
@@ -946,6 +1157,7 @@ impl Manager {
                     folder: r.dir.join(&r.file_name),
                     file_name: r.file_name.clone(),
                     ratio: self.cfg.torrent_ratio,
+                    seed_minutes: self.cfg.torrent_seed_minutes,
                     rate: r.speed_limit.or(self.cfg.speed_limit),
                     dht: self.cfg.torrent_dht,
                     session_dir: torrent::session_dir(self.cfg.data_dir.as_deref()),
@@ -960,8 +1172,12 @@ impl Manager {
                 let torrents = self.torrents.clone();
                 tokio::spawn(async move {
                     let _ = tx.send(TaskMsg::Running(id));
-                    let out = torrent::run(torrents, job, cancel).await;
+                    let (out, seeder) = torrent::run(torrents, job, cancel.clone()).await;
                     let _ = tx.send(TaskMsg::Exit(id, out));
+                    if let Some(s) = seeder {
+                        s.run(cancel).await;
+                        let _ = tx.send(TaskMsg::SeedEnded(id));
+                    }
                 });
             }
             Kind::Media => {
@@ -971,14 +1187,18 @@ impl Manager {
                     .clone()
                     .and_then(|v| serde_json::from_value(v).ok())
                     .unwrap_or_default();
-                let tools = Tools::find(self.cfg.data_dir.as_deref());
+                let tools = Tools::find(self.cfg.data_dir.as_deref(), self.backend.as_ref());
                 e.run = Some(Run {
                     cancel: cancel.clone(),
                     ctx: None,
                     prog: Some(prog.clone()),
-                    finish,
+                    finish: finish.clone(),
                 });
+                let ffmpeg = self.cfg.ffmpeg_path.clone();
                 let job = tools.map(|tools| MediaJob {
+                    ffmpeg: ffmpeg.or_else(|| tools.ffmpeg.clone()),
+                    ffmpeg_env: self.cfg.ffmpeg_env.clone(),
+                    finish,
                     id,
                     url: r.url.clone(),
                     spec,
@@ -1006,6 +1226,7 @@ impl Manager {
             }
         }
         e.interrupted = false;
+        e.live = false;
         self.set_state(id, State::Probing, None);
     }
 
@@ -1020,9 +1241,14 @@ impl Manager {
             e.rec.wait_reason = None;
         }
         self.store.save(&e.rec);
+        self.changed(id);
+        self.log(id, "info", format!("state: {}", state.as_str()));
+    }
+
+    /// Sends a fresh view of one download.
+    fn changed(&self, id: DownloadId) {
         let v = self.view(&self.entries[&id]);
         let _ = self.evt.send(Event::State(v));
-        self.log(id, "info", format!("state: {}", state.as_str()));
     }
 
     fn log(&self, id: DownloadId, level: &str, msg: String) {
@@ -1085,7 +1311,14 @@ impl Manager {
                 .as_ref()
                 .and_then(|s| s.get("thumbnail")?.as_str().map(String::from)),
             live: Self::prog(e).is_some_and(|p| p.live.load(std::sync::atomic::Ordering::Relaxed)),
+            seeding: Self::seeding(e),
+            location: r.location.clone(),
         }
+    }
+
+    fn seeding(e: &Entry) -> Option<SeedStats> {
+        let s = e.seed.as_ref().filter(|s| !s.cancel.is_cancelled())?;
+        *s.prog.seed.lock().unwrap()
     }
 
     fn prog(e: &Entry) -> Option<&Arc<Progress>> {
@@ -1194,13 +1427,33 @@ impl Manager {
             self.schedule();
         }
         let mut batch = vec![];
+        let mut flipped = vec![];
         for e in self.entries.values_mut() {
+            if let Some(seeding) = Self::seeding(e).filter(|_| e.removing.is_none()) {
+                batch.push(ProgressItem {
+                    id: e.rec.id,
+                    downloaded: e.rec.size.unwrap_or(0),
+                    size: None,
+                    stage: None,
+                    speed: 0,
+                    eta_secs: None,
+                    connections_active: 0,
+                    seeding: Some(seeding),
+                });
+                continue;
+            }
             if e.rec.state != State::Downloading
                 || e.run
                     .as_ref()
                     .is_none_or(|r| r.ctx.is_none() && r.prog.is_none())
             {
                 continue;
+            }
+            // A stream turns out to be live only after it started: say so, for "Stop recording".
+            let live =
+                Self::prog(e).is_some_and(|p| p.live.load(std::sync::atomic::Ordering::Relaxed));
+            if std::mem::replace(&mut e.live, live) != live {
+                flipped.push(e.rec.id);
             }
             let d = Self::downloaded(e);
             e.speed = e.meter.tick(d, now);
@@ -1216,11 +1469,13 @@ impl Manager {
                     .and_then(|s| eta(s.saturating_sub(d), e.speed))
                     .map(|x| x.as_secs()),
                 connections_active: Self::conns(e),
+                seeding: None,
             });
         }
         if !batch.is_empty() {
             let _ = self.evt.send(Event::Progress(batch));
         }
+        flipped.into_iter().for_each(|id| self.changed(id));
         let active = self.entries.values().filter(|e| e.run.is_some()).count();
         self.awake.update(active, self.cfg.keep_awake);
     }

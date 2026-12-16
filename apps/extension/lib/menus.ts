@@ -1,6 +1,7 @@
 import { browser } from "wxt/browser";
 import { contextFor } from "./capture";
-import type { Native } from "./native";
+import type { App } from "./protocol";
+import { isMagnet } from "./rules";
 
 const ONE = "buddy-one";
 const ALL = "buddy-all";
@@ -24,7 +25,17 @@ function collectLinks() {
   return out;
 }
 
-export function setupMenus(native: Native, browserId: string) {
+/** Runs inside the page: a short message (no notifications permission needed). */
+function notice(text: string) {
+  const d = document.createElement("div");
+  d.textContent = text;
+  d.style.cssText = "all:initial;position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);max-width:90vw;font:13px system-ui,sans-serif;color:#fff;background:#1f2937;padding:10px 14px;border-radius:8px";
+  document.documentElement.append(d);
+  setTimeout(() => d.remove(), 5000);
+}
+
+export function setupMenus(native: App, browserId: string) {
+  if (!browser.contextMenus) return; // mobile browsers have none
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.removeAll(() => {
       browser.contextMenus.create({ id: ONE, title: "Download with Buddy", contexts: ["link", "image", "video", "audio"] });
@@ -39,7 +50,11 @@ export function setupMenus(native: Native, browserId: string) {
       const url = info.linkUrl || info.srcUrl;
       if (!url) return;
       const ctx = await contextFor(url, { referrer, incognito, browserId });
-      await native.request("add", ctx, 15_000); // the app may need to start first
+      const r = await native.request("add", ctx, 15_000); // the app may need to start first
+      if (!r.ok && isMagnet(url) && tab?.id != null) {
+        const text = "Download Buddy couldn't take this magnet link. Check that the app is running and up to date.";
+        await browser.scripting.executeScript({ target: { tabId: tab.id }, func: notice, args: [text] }).catch(() => {});
+      }
     } else if (info.menuItemId === ALL && tab?.id != null) {
       try {
         const [res] = await browser.scripting.executeScript({ target: { tabId: tab.id }, func: collectLinks });

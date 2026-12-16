@@ -15,6 +15,7 @@ export const msg = {
   offline: "Offline · downloads will continue when the connection is back",
   waitNetwork: "Waiting for network",
   waitDisk: "Not enough disk space · retrying",
+  waitConstraint: "Waiting for Wi-Fi/power",
   linkExpired: "Link expired",
   refreshIntro: "Open the download page again, copy the new link and paste it here. We check it points to the same file before continuing.",
   refreshOk: "Link refreshed. The download is continuing.",

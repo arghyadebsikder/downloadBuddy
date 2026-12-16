@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "com.downloadbuddy.android.ffi"
+cdylib_name = "buddy_ffi"
+android = true

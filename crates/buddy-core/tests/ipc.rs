@@ -498,3 +498,36 @@ async fn video_requests_open_the_media_dialog_and_report_what_a_link_is() {
         .await;
     assert_eq!(r["payload"]["kind"], "protected", "{r}");
 }
+
+#[tokio::test]
+async fn magnet_links_and_torrent_files_open_the_add_dialog() {
+    let rig = rig(|_| {}).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await.unwrap();
+
+    let magnet = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
+    let r = c.req("add", ctx_for(magnet)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    // Only "add" takes them: there is nothing to capture.
+    assert_eq!(c.req("capture", ctx_for(magnet)).await["ok"], false);
+
+    let url = format!("{}/file/2000?disposition=film.torrent", rig.base);
+    let r = c.req("capture", ctx_for(&url)).await;
+    assert_eq!(r["payload"]["accepted"], true, "{r}");
+    assert!(r["payload"].get("downloadId").is_none());
+    let opened: Vec<String> = rig
+        .hooks
+        .opened
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|o| o.url.clone())
+        .collect();
+    assert_eq!(opened, [magnet, url.as_str()]);
+    assert_eq!(
+        rig.hooks.opened.lock().unwrap()[1].mime.as_deref(),
+        Some("application/x-bittorrent"),
+        "the dialog can tell from the type"
+    );
+    assert!(rig.engine.list().await.is_empty());
+}

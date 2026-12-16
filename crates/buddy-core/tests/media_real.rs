@@ -1,7 +1,8 @@
 //! The whole engine with the real yt-dlp and FFmpeg, against local test media. Skipped unless asked:
 //!   BUDDY_TOOLS_DATA=<folder with tools/> BUDDY_MEDIA_URL=http://127.0.0.1:8097 \
 //!     cargo test -p buddy-core --test media_real -- --ignored --nocapture --test-threads=1
-//! The media server serves dash/manifest.mpd, hls/master.m3u8, page.html (made with FFmpeg).
+//! The media server serves dash/manifest.mpd, hls/master.m3u8, page.html (made with FFmpeg), and
+//! for the live test live/index.m3u8: a playlist that keeps growing and never ends.
 use buddy_core::media::presets::Preset;
 use buddy_core::media::resolver::{media_request, stream_request, Resolution};
 use buddy_core::media::ytdlp::MediaSpec;
@@ -142,4 +143,69 @@ async fn page_video_through_yt_dlp() {
     let (v, info, _) = run(media_request(&url, spec, None, vec![], None), None).await;
     assert_eq!(v.file_name, "Just the sound.mp3");
     assert!(info.contains("Audio: mp3") && !info.contains("Video: h264"));
+}
+
+#[tokio::test]
+#[ignore = "needs the helper tools and a media server"]
+async fn live_recording_through_yt_dlp_can_be_stopped() {
+    let url = format!("{}/live/index.m3u8", env("BUDDY_MEDIA_URL"));
+    let data = PathBuf::from(env("BUDDY_TOOLS_DATA"));
+    for (preset, name, video) in [
+        (Preset::Best, "On air.mp4", true),
+        (Preset::AudioMp3, "On air.mp3", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (h, mut rx) = Engine::start(Config {
+            download_dir: dir.path().into(),
+            data_dir: Some(data.clone()),
+            ..Default::default()
+        });
+        let spec = MediaSpec {
+            preset,
+            title: Some("On air".into()),
+            live: true,
+            ..Default::default()
+        };
+        let id = h
+            .add(media_request(&url, spec, None, vec![], None))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        // (The tools folder's database may hold rows from other runs.)
+        let v = h.list().await.into_iter().find(|v| v.id == id).unwrap();
+        println!("recording: live={} {} bytes", v.live, v.downloaded);
+        assert!(v.live && v.downloaded > 0, "{v:?}");
+        h.stop_recording(id).unwrap();
+        let v = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match rx.recv().await {
+                    Ok(Event::State(v))
+                        if v.id == id && matches!(v.state, State::Completed | State::Failed) =>
+                    {
+                        break v
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("didn't stop");
+        assert_eq!(v.state, State::Completed, "{:?}", v.error);
+        assert_eq!(v.file_name, name);
+        let out = std::process::Command::new(data.join("tools").join("ffmpeg"))
+            .args(["-hide_banner", "-i"])
+            .arg(dir.path().join(name))
+            .args(["-f", "null", "-"])
+            .output()
+            .unwrap();
+        let info = String::from_utf8_lossy(&out.stderr);
+        println!("{info}");
+        assert!(out.status.success(), "doesn't play");
+        assert!(info.contains("Audio:"), "no sound");
+        assert_eq!(info.contains("Video: h264"), video);
+        // Only the finished file is left: no working folder.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        h.remove(vec![id], false).unwrap();
+        h.shutdown().await;
+    }
 }

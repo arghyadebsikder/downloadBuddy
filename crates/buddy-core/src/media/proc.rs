@@ -9,6 +9,8 @@ pub fn command(program: &Path) -> Command {
     c.stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(unix)]
+    c.process_group(0); // so `kill_tree` reaches grandchildren too
     c
 }
 
@@ -26,12 +28,9 @@ pub async fn kill_tree(pid: Option<u32>) {
     }
     #[cfg(not(windows))]
     {
-        let _ = command(Path::new("pkill"))
-            .args(["-KILL", "-P", &pid.to_string()])
-            .status()
-            .await;
+        // The whole group: yt-dlp's standalone builds start Python, which starts FFmpeg.
         let _ = command(Path::new("kill"))
-            .args(["-KILL", &pid.to_string()])
+            .args(["-KILL", "--", &format!("-{pid}")])
             .status()
             .await;
     }

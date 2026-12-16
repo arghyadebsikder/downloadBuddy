@@ -36,6 +36,26 @@ enum Req {
     LoadAll(Sender<Vec<DownloadRecord>>),
     GetLog(DownloadId, Sender<Vec<LogLine>>),
     Flush(Sender<()>),
+    #[cfg(feature = "bridge")]
+    AddToken(String, String),
+    #[cfg(feature = "bridge")]
+    UseToken(String, Sender<bool>),
+    #[cfg(feature = "bridge")]
+    Tokens(Sender<Vec<PairedBrowser>>),
+    #[cfg(feature = "bridge")]
+    TokenHashes(Sender<Vec<String>>),
+    #[cfg(feature = "bridge")]
+    ClearTokens,
+}
+
+/// A browser paired with the bridge (only the hash of its token is stored).
+#[cfg(feature = "bridge")]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedBrowser {
+    pub label: String,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -55,6 +75,9 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     }
     if v < 2 {
         c.execute_batch("BEGIN; ALTER TABLE downloads ADD COLUMN kind TEXT NOT NULL DEFAULT 'http'; ALTER TABLE downloads ADD COLUMN spec TEXT; PRAGMA user_version = 2; COMMIT;")?;
+    }
+    if v < 3 {
+        c.execute_batch("BEGIN; ALTER TABLE downloads ADD COLUMN location TEXT; CREATE TABLE bridge_tokens (token_hash TEXT PRIMARY KEY, label TEXT, created_at INTEGER, last_used INTEGER); PRAGMA user_version = 3; COMMIT;")?;
     }
     Ok(())
 }
@@ -102,6 +125,34 @@ impl Store {
                             let _ = r.send(());
                             Ok(())
                         }
+                        #[cfg(feature = "bridge")]
+                        Req::AddToken(hash, label) => c
+                            .execute(
+                                "INSERT OR REPLACE INTO bridge_tokens (token_hash,label,created_at) VALUES (?,?,?)",
+                                params![hash, label, now_secs()],
+                            )
+                            .map(|_| ()),
+                        #[cfg(feature = "bridge")]
+                        Req::UseToken(hash, r) => {
+                            let n = c.execute(
+                                "UPDATE bridge_tokens SET last_used=? WHERE token_hash=?",
+                                params![now_secs(), hash],
+                            );
+                            let _ = r.send(matches!(n, Ok(1)));
+                            n.map(|_| ())
+                        }
+                        #[cfg(feature = "bridge")]
+                        Req::Tokens(r) => {
+                            let _ = r.send(tokens(&c).unwrap_or_default());
+                            Ok(())
+                        }
+                        #[cfg(feature = "bridge")]
+                        Req::TokenHashes(r) => {
+                            let _ = r.send(token_hashes(&c).unwrap_or_default());
+                            Ok(())
+                        }
+                        #[cfg(feature = "bridge")]
+                        Req::ClearTokens => c.execute("DELETE FROM bridge_tokens", []).map(|_| ()),
                     };
                     if let Err(e) = r {
                         tracing::warn!("store: {e}");
@@ -135,6 +186,33 @@ impl Store {
         let _ = self.tx.send(Req::GetLog(id, t));
         r.recv().unwrap_or_default()
     }
+    #[cfg(feature = "bridge")]
+    pub fn add_token(&self, hash: String, label: String) {
+        let _ = self.tx.send(Req::AddToken(hash, label));
+    }
+    /// Whether this token is paired; notes that it was used.
+    #[cfg(feature = "bridge")]
+    pub fn use_token(&self, hash: String) -> bool {
+        let (t, r) = channel();
+        let _ = self.tx.send(Req::UseToken(hash, t));
+        r.recv().unwrap_or(false)
+    }
+    #[cfg(feature = "bridge")]
+    pub fn tokens(&self) -> Vec<PairedBrowser> {
+        let (t, r) = channel();
+        let _ = self.tx.send(Req::Tokens(t));
+        r.recv().unwrap_or_default()
+    }
+    #[cfg(feature = "bridge")]
+    pub fn token_hashes(&self) -> Vec<String> {
+        let (t, r) = channel();
+        let _ = self.tx.send(Req::TokenHashes(t));
+        r.recv().unwrap_or_default()
+    }
+    #[cfg(feature = "bridge")]
+    pub fn clear_tokens(&self) {
+        let _ = self.tx.send(Req::ClearTokens);
+    }
     /// Waits until everything queued so far has been written.
     pub fn flush(&self) {
         let (t, r) = channel();
@@ -147,8 +225,8 @@ impl Store {
 fn save(c: &Connection, r: &DownloadRecord) -> rusqlite::Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute(
-        "INSERT OR REPLACE INTO downloads (id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source,kind,spec)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
+        "INSERT OR REPLACE INTO downloads (id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source,kind,spec,location)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
         params![
             r.id.to_string(), r.url, r.final_url, serde_json::to_string(&r.headers).unwrap(), r.file_name, r.dir.to_string_lossy(),
             serde_json::to_value(r.category).unwrap().as_str(), r.size.map(|s| s as i64), r.ranges, r.etag, r.last_modified, r.mime,
@@ -156,7 +234,7 @@ fn save(c: &Connection, r: &DownloadRecord) -> rusqlite::Result<()> {
             r.wait_reason.map(|w| serde_json::to_value(w).unwrap().as_str().unwrap().to_string()), r.attempts, r.next_retry_at,
             r.checksum.as_ref().map(|c| serde_json::to_value(c.algo).unwrap().as_str().unwrap().to_string()), r.checksum.as_ref().map(|c| &c.hex),
             r.checksum_actual, r.queue_pos, r.created_at, r.completed_at, r.source,
-            r.kind.as_str(), r.spec.as_ref().map(|v| v.to_string())
+            r.kind.as_str(), r.spec.as_ref().map(|v| v.to_string()), r.location
         ],
     )?;
     tx.execute(
@@ -165,6 +243,27 @@ fn save(c: &Connection, r: &DownloadRecord) -> rusqlite::Result<()> {
     )?;
     insert_segments(&tx, r.id, &r.segments)?;
     tx.commit()
+}
+
+#[cfg(feature = "bridge")]
+fn token_hashes(c: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT token_hash FROM bridge_tokens")?;
+    let rows = st.query_map([], |r| r.get(0))?;
+    rows.collect()
+}
+
+#[cfg(feature = "bridge")]
+fn tokens(c: &Connection) -> rusqlite::Result<Vec<PairedBrowser>> {
+    let mut st =
+        c.prepare("SELECT label,created_at,last_used FROM bridge_tokens ORDER BY created_at")?;
+    let rows = st.query_map([], |r| {
+        Ok(PairedBrowser {
+            label: r.get(0)?,
+            created_at: r.get(1)?,
+            last_used: r.get(2)?,
+        })
+    })?;
+    rows.collect()
 }
 
 fn insert_segments(c: &Connection, id: DownloadId, segs: &[Segment]) -> rusqlite::Result<()> {
@@ -213,7 +312,7 @@ fn get_log(c: &Connection, id: DownloadId) -> rusqlite::Result<Vec<LogLine>> {
 }
 
 fn load_all(c: &Connection) -> rusqlite::Result<Vec<DownloadRecord>> {
-    let mut st = c.prepare("SELECT id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source,kind,spec FROM downloads ORDER BY created_at, queue_pos")?;
+    let mut st = c.prepare("SELECT id,url,final_url,headers_json,file_name,dir,category,size,ranges,etag,last_modified,mime,connections,speed_limit,state,error_code,error_msg,wait_reason,attempts,next_retry_at,checksum_algo,checksum_expected,checksum_actual,queue_pos,created_at,completed_at,source,kind,spec,location FROM downloads ORDER BY created_at, queue_pos")?;
     let mut recs: Vec<DownloadRecord> = st
         .query_map([], |r| {
             fn enum_of<T: serde::de::DeserializeOwned>(s: Option<String>) -> Option<T> {
@@ -262,6 +361,7 @@ fn load_all(c: &Connection) -> rusqlite::Result<Vec<DownloadRecord>> {
                 spec: r
                     .get::<_, Option<String>>(28)?
                     .and_then(|s| serde_json::from_str(&s).ok()),
+                location: r.get(29)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -355,6 +455,7 @@ mod tests {
             source: Some("manual".into()),
             kind: Kind::Http,
             spec: None,
+            location: Some("content://media/1".into()),
         }
     }
 
@@ -370,6 +471,7 @@ mod tests {
         assert_eq!(back.checksum, r.checksum);
         assert_eq!(back.headers, r.headers);
         assert_eq!(back.queue_pos, 2.5);
+        assert_eq!(back.location, r.location);
         r.segments[0].done = 40;
         s.checkpoint(r.id, r.segments.clone());
         assert_eq!(s.load_all()[0].segments[0].done, 40);

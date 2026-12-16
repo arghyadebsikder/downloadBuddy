@@ -1,0 +1,27 @@
+[package]
+name = "buddy-ffi"
+version = "0.5.0"
+edition = "2021"
+
+# The engine for the Android app, as Kotlin bindings (UniFFI). Built by apps/android/rust.sh.
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+buddy-core = { path = "../buddy-core", default-features = false, features = ["bridge"] }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+uniffi = "0.33"
+
+# For the certificate check, which asks Android's own trust store through Java.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+reqwest = { workspace = true }
+test-server = { path = "../test-server" }
+tempfile = "3"

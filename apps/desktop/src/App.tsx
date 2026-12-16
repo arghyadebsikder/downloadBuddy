@@ -14,21 +14,31 @@ import { FinishCountdown } from "./components/FinishCountdown";
 import { Toolbar } from "./components/Toolbar";
 import { Button, Dialog, Toasts } from "./components/ui";
 import { browserName, initFromRequest, mediaFromRequest, type AddInit } from "./browsers";
-import { isLink, isTorrent } from "./format";
+import { isLink, isTorrent, isTorrentFile } from "./format";
 import { msg } from "./messages";
 import { useDownloads } from "./store";
 import type { AddBatch, FinishAction, MediaInit } from "./types";
 
 let listening = false; // register the Tauri listeners once, even under StrictMode
 
+/** A link waiting for the Add dialog or, for a torrent, the file picker. */
+type Pending = AddInit & { key: number; torrent: boolean };
+let keys = 0;
+
 export default function App() {
   const st = useDownloads();
-  const [adding, setAddingRaw] = useState<AddInit | null>(null);
-  const [torrent, setTorrent] = useState<string | null>(null);
+  // Shown one at a time, so a second request never replaces or mixes with the first.
+  const [pending, setPending] = useState<Pending[]>([]);
   const [finishing, setFinishing] = useState<{ action: FinishAction; seconds: number } | null>(null);
   // Magnet links and .torrent files get the file picker, everything else the Add dialog.
-  const setAdding = (url: string) => (isTorrent(url) ? setTorrent(url.trim()) : setAddingRaw({ url }));
-  const openedByTheSystem = () => void api.takeOpened().then((s) => s && setTorrent(s));
+  const ask = (init: AddInit, torrent = isTorrent(init.url)) => {
+    const key = ++keys;
+    setPending((q) => [...q, { ...init, key, torrent }]);
+  };
+  const setAdding = (url: string) => ask({ url: url.trim() });
+  const openedByTheSystem = () => void api.takeOpened().then((s) => s && ask({ url: s }, true));
+  const next = pending[0];
+  const done = () => setPending((q) => q.filter((p) => p.key !== next.key));
   const [links, setLinks] = useState<AddBatch | null>(null);
   const [media, setMedia] = useState<MediaInit | null>(null);
   const [settings, setSettings] = useState(false);
@@ -48,7 +58,7 @@ export default function App() {
       network: (online) => useDownloads.setState({ online }),
       notice: (_id, message) => s.toast("info", message),
       trayHint: () => s.toast("info", msg.trayHint),
-      openAdd: (r) => setAddingRaw(initFromRequest(r)),
+      openAdd: (r) => ask(initFromRequest(r), isTorrent(r.url) || isTorrentFile(r.mime, r.fileName)),
       selectLinks: (b) => setLinks(b),
       openMedia: (r) => setMedia(mediaFromRequest(r)),
       openTorrent: openedByTheSystem,
@@ -114,10 +124,11 @@ export default function App() {
       </div>
       <StatusBar />
       {refreshing && <RefreshDialog id={refreshing} onClose={() => setRefreshing(null)} />}
-      {adding != null && <AddDialog initialUrl={adding.url} init={adding} onClose={() => setAddingRaw(null)} onVideo={(m) => { setAddingRaw(null); setMedia(m); }} onTorrent={(t) => { setAddingRaw(null); setTorrent(t); }} />}
-      {torrent && <TorrentDialog source={torrent} onClose={() => setTorrent(null)} />}
+      {next && (next.torrent
+        ? <TorrentDialog key={next.key} source={next.url} onClose={done} />
+        : <AddDialog key={next.key} initialUrl={next.url} init={next} onClose={done} onVideo={(m) => { done(); setMedia(m); }} onTorrent={(url) => setPending((q) => q.map((p) => (p.key === next.key ? { ...p, url, torrent: true } : p)))} />)}
       {finishing && <FinishCountdown {...finishing} onDone={() => setFinishing(null)} onCancel={() => { void api.cancelFinish(); setFinishing(null); }} />}
-      {media && <MediaDialog init={media} onClose={() => setMedia(null)} onDirect={(url) => { setMedia(null); setAddingRaw({ ...media, url }); }} />}
+      {media && <MediaDialog init={media} onClose={() => setMedia(null)} onDirect={(url) => { setMedia(null); ask({ ...media, url }); }} />}
       {links && <SelectLinksDialog batch={links} onClose={() => setLinks(null)} />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
       {removing && doomed.length > 0 && (

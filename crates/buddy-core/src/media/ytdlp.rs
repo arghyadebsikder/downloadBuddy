@@ -1,8 +1,9 @@
 //! yt-dlp: ask what a page offers, and download it. Arguments always go as a list (never through a
 //! shell) and the link comes after `--`, so a link can't be mistaken for an option.
-use super::{presets::Preset, proc};
+use super::{ffmpeg, presets::Preset, proc, MediaBackend};
 use crate::error::{BuddyError, Result};
 use crate::http::task::Outcome;
+use crate::stream::run::{container, place, work_dir};
 use crate::stream::{drm_error, Progress};
 use crate::types::DownloadId;
 use serde::{Deserialize, Serialize};
@@ -10,25 +11,37 @@ use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{atomic::Ordering::Relaxed, Arc},
+    sync::{atomic::Ordering::Relaxed, Arc, Mutex},
+    time::Duration,
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Tools {
     pub ytdlp: PathBuf,
     pub ffmpeg: Option<PathBuf>,
     pub deno: Option<PathBuf>,
+    /// Set when the shell runs yt-dlp itself; the paths above are then unused.
+    pub backend: Option<Arc<dyn MediaBackend>>,
 }
 
 impl Tools {
-    pub fn find(data_dir: Option<&Path>) -> Option<Tools> {
+    pub fn find(data_dir: Option<&Path>, backend: Option<&Arc<dyn MediaBackend>>) -> Option<Tools> {
         use super::tools::{find, Tool};
+        if let Some(b) = backend {
+            return Some(Tools {
+                ytdlp: PathBuf::new(),
+                ffmpeg: None,
+                deno: None,
+                backend: Some(b.clone()),
+            });
+        }
         Some(Tools {
             ytdlp: find(data_dir, Tool::YtDlp)?,
             ffmpeg: find(data_dir, Tool::Ffmpeg),
             deno: find(data_dir, Tool::Deno),
+            backend: None,
         })
     }
 
@@ -310,8 +323,12 @@ pub async fn info(
     add_request_options(&mut args, cookies, headers);
     args.push("--".into());
     args.push(url.into());
+    if let Some(b) = &tools.backend {
+        let out = backend_info(b.clone(), args).await?;
+        return parse_json(out.as_bytes(), url);
+    }
     let out = tokio::time::timeout(
-        std::time::Duration::from_secs(90),
+        Duration::from_secs(90),
         proc::command(&tools.ytdlp)
             .args(&args)
             .stdout(Stdio::piped())
@@ -324,9 +341,36 @@ pub async fn info(
     if !out.status.success() {
         return Err(map_error(&String::from_utf8_lossy(&out.stderr)));
     }
-    let v: Value = serde_json::from_slice(&out.stdout)
+    parse_json(&out.stdout, url)
+}
+
+fn parse_json(stdout: &[u8], url: &str) -> Result<Parsed> {
+    let v: Value = serde_json::from_slice(stdout)
         .map_err(|_| BuddyError::Other("yt-dlp gave an answer we can't read.".into()))?;
     parse_info(&v, url)
+}
+
+/// Cancels a backend run that is dropped before it ends (the caller gave up waiting).
+struct CancelOnDrop(Arc<dyn MediaBackend>, Option<String>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(id) = self.1.take() {
+            self.0.cancel(&id);
+        }
+    }
+}
+
+async fn backend_info(b: Arc<dyn MediaBackend>, args: Vec<String>) -> Result<String> {
+    let pid = format!("info-{}", uuid::Uuid::new_v4().simple());
+    let mut guard = CancelOnDrop(b.clone(), Some(pid.clone()));
+    let run = tokio::task::spawn_blocking(move || b.info(&pid, args));
+    let r = tokio::time::timeout(Duration::from_secs(90), run)
+        .await
+        .map_err(|_| BuddyError::Timeout)?
+        .map_err(|e| BuddyError::Other(e.to_string()))?;
+    guard.1 = None;
+    r.map_err(|stderr| map_error(&stderr))
 }
 
 fn add_request_options(
@@ -390,6 +434,11 @@ pub struct MediaJob {
     pub rate: Option<u64>,
     pub connections: u8,
     pub prog: Arc<Progress>,
+    /// Joins and converts live recordings.
+    pub ffmpeg: Option<PathBuf>,
+    pub ffmpeg_env: Vec<(String, String)>,
+    /// "Stop recording": ends a live recording and keeps what was saved.
+    pub finish: CancellationToken,
 }
 
 /// The download command's arguments (everything but the program).
@@ -419,19 +468,37 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
         "--concurrent-fragments".into(),
         j.connections.clamp(1, 16).to_string(),
     ]);
-    a.extend([
-        "-f".into(),
-        j.spec
-            .format_id
-            .clone()
-            .unwrap_or_else(|| j.spec.preset.selector().into()),
-    ]);
-    if let Some(af) = j
+    // A picked format may be picture only, so add the best sound. yt-dlp drops the
+    // extra audio when the format already has its own.
+    let selector = match &j.spec.format_id {
+        Some(id) if id.contains('+') => id.clone(),
+        Some(id) => format!("{id}+ba/{id}"),
+        None if j.spec.live => j.spec.preset.live_selector(),
+        None => j.spec.preset.selector().into(),
+    };
+    a.extend(["-f".into(), selector]);
+    let audio = j
         .spec
         .preset
         .audio_format()
-        .filter(|_| j.spec.format_id.is_none())
-    {
+        .filter(|_| j.spec.format_id.is_none());
+    if j.spec.live {
+        // FFmpeg writes one growing MPEG-TS file, which still plays when the run is killed.
+        // It is converted afterwards (see `record`).
+        a.extend(
+            [
+                "--downloader",
+                "m3u8:ffmpeg",
+                "--hls-use-mpegts",
+                // Write as it arrives: what FFmpeg still buffers is lost when it is killed.
+                "--downloader-args",
+                "ffmpeg_o:-flush_packets 1",
+                "--fixup",
+                "never",
+            ]
+            .map(String::from),
+        );
+    } else if let Some(af) = audio {
         a.extend([
             "-x".into(),
             "--audio-format".into(),
@@ -442,24 +509,32 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
     } else {
         a.extend(["--merge-output-format".into(), j.spec.container.clone()]);
     }
-    if j.spec.subs {
+    if j.spec.subs && !j.spec.live {
         a.extend([
             "--write-subs".into(),
             "--sub-langs".into(),
             j.spec.sub_langs.clone(),
         ]);
-        if j.tools.ffmpeg.is_some() && j.spec.preset.audio_format().is_none() {
+        let ffmpeg = j.tools.ffmpeg.is_some() || j.tools.backend.is_some();
+        if ffmpeg && j.spec.preset.audio_format().is_none() {
             a.push("--embed-subs".into());
         }
     }
     if let Some(r) = j.rate {
         a.extend(["--limit-rate".into(), r.to_string()]);
     }
+    let dir = if j.spec.live {
+        work_dir(&j.dir, &j.file_name)
+    } else {
+        j.dir.clone()
+    };
     a.extend([
         "-P".into(),
-        j.dir.to_string_lossy().into_owned(),
+        dir.to_string_lossy().into_owned(),
         "-o".into(),
-        if stem.is_empty() {
+        if j.spec.live {
+            "rec.%(ext)s".into()
+        } else if stem.is_empty() {
             "%(title).150B.%(ext)s".into()
         } else {
             format!("{stem}.%(ext)s")
@@ -489,7 +564,12 @@ pub fn parse_progress(line: &str) -> Option<Prog> {
 }
 
 pub async fn run_download(job: MediaJob, cancel: CancellationToken) -> Outcome {
-    match run_inner(&job, &cancel).await {
+    let run = if job.spec.live {
+        record(&job, &cancel).await
+    } else {
+        run_inner(&job, &cancel).await
+    };
+    match run {
         Ok(Some((file_name, size))) => Outcome::Completed {
             file_name,
             size,
@@ -500,7 +580,109 @@ pub async fn run_download(job: MediaJob, cancel: CancellationToken) -> Outcome {
     }
 }
 
+/// Records a live stream until it ends or is stopped (pause and "Stop recording" both keep the
+/// file). Whatever way yt-dlp ends, what was recorded is saved.
+async fn record(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(String, u64)>> {
+    let work = work_dir(&j.dir, &j.file_name);
+    let mut failed = None;
+    // A recording left behind by a crash is saved, not recorded over.
+    if recording(&work).is_none() {
+        tokio::fs::create_dir_all(&work).await?;
+        j.prog.live.store(true, Relaxed);
+        let stop = cancel.child_token();
+        // yt-dlp reports no progress while FFmpeg records: watch the file grow.
+        let watch = async {
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                tokio::select! {
+                    _ = j.finish.cancelled(), if !stop.is_cancelled() => stop.cancel(),
+                    _ = tick.tick() => {
+                        j.prog.bytes.store(recording(&work).map_or(0, |r| r.1), Relaxed);
+                        j.prog.set_stage(Some("Recording live"));
+                    }
+                }
+            }
+        };
+        failed = tokio::select! {
+            r = fetch(j, &stop) => r.err(),
+            _ = watch => None,
+        };
+        j.prog.live.store(false, Relaxed);
+    }
+    let Some((raw, _)) = recording(&work) else {
+        let _ = tokio::fs::remove_dir_all(&work).await;
+        return match failed {
+            _ if cancel.is_cancelled() => Ok(None),
+            Some(e) if !j.finish.is_cancelled() => Err(e),
+            _ => Err(BuddyError::Other("Nothing was recorded.".into())),
+        };
+    };
+    let (stem, want) = j
+        .file_name
+        .rsplit_once('.')
+        .unwrap_or((&j.file_name, "mp4"));
+    let codec: &[&str] = match want {
+        "mp3" => &["-vn", "-c:a", "libmp3lame", "-q:a", "0"],
+        "m4a" => &["-vn", "-c:a", "copy"],
+        _ => &["-c", "copy"],
+    };
+    j.prog.set_stage(Some("Converting..."));
+    let out = work.join(format!("final.{want}"));
+    let converted = match &j.ffmpeg {
+        Some(ff) => ffmpeg::mux(
+            ff,
+            &j.ffmpeg_env,
+            std::slice::from_ref(&raw),
+            &out,
+            container(want),
+            codec,
+        )
+        .await
+        .is_ok(),
+        None => false,
+    };
+    // A recording can't be made again: what can't be converted is kept as it is.
+    let saved = if converted {
+        place(&j.dir, &out, &j.file_name).await?
+    } else {
+        place(&j.dir, &raw, &format!("{stem}.ts")).await?
+    };
+    let _ = tokio::fs::remove_dir_all(&work).await;
+    Ok(Some(saved))
+}
+
+/// The file a live recording is being written to, and its size.
+fn recording(work: &Path) -> Option<(PathBuf, u64)> {
+    std::fs::read_dir(work)
+        .ok()?
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            // Not `metadata()` of the entry: on Windows that lags behind an open file.
+            let len = std::fs::metadata(f.path()).ok()?.len();
+            (name.starts_with("rec.") && !name.ends_with(".ytdl") && len > 0)
+                .then(|| (f.path(), len))
+        })
+        .max_by_key(|r| r.1)
+}
+
 async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(String, u64)>> {
+    let Some(file) = fetch(j, cancel).await? else {
+        return Ok(None);
+    };
+    let path = file.ok_or_else(|| {
+        BuddyError::Other("yt-dlp finished but didn't say where it saved the file.".into())
+    })?;
+    let size = tokio::fs::metadata(&path).await?.len();
+    let name = Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Some((name, size)))
+}
+
+/// Runs the download command once.
+async fn fetch(j: &MediaJob, cancel: &CancellationToken) -> Result<Saved> {
     // The browser's cookies for this one download, in a file only this user can read.
     let cookie_header = j
         .headers
@@ -525,8 +707,80 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
     };
     let args = download_args(j, cookie_file.as_ref().map(|c| c.path()));
     j.prog.set_stage(Some("Starting..."));
+    match &j.tools.backend {
+        Some(b) => download_with(b.clone(), j, args, cancel).await,
+        None => download_process(j, &args, cancel).await,
+    }
+}
+
+/// What yt-dlp's output lines have told us so far.
+#[derive(Default)]
+struct Lines {
+    file: Option<String>,
+    base: u64,
+    last: u64,
+}
+
+impl Lines {
+    fn read(&mut self, l: &str, prog: &Progress) {
+        if let Some(p) = parse_progress(l) {
+            if p.downloaded + 1_000_000 < self.last {
+                self.base += self.last; // the next file (audio after video) started
+            }
+            self.last = p.downloaded;
+            prog.bytes.store(self.base + p.downloaded, Relaxed);
+            if let Some(t) = p.total {
+                prog.est.store(self.base + t, Relaxed);
+            }
+            prog.set_stage(None);
+        } else if let Some(f) = l.strip_prefix("BUDDYFILE ") {
+            self.file = Some(f.trim().to_string());
+        }
+    }
+}
+
+/// Outer None: cancelled. Inner None: yt-dlp never named the file.
+type Saved = Option<Option<String>>;
+
+async fn download_with(
+    b: Arc<dyn MediaBackend>,
+    j: &MediaJob,
+    args: Vec<String>,
+    cancel: &CancellationToken,
+) -> Result<Saved> {
+    let pid = j.id.to_string();
+    let lines = Arc::new(Mutex::new(Lines::default()));
+    let (l, prog, run_b, run_pid) = (lines.clone(), j.prog.clone(), b.clone(), pid.clone());
+    let mut run = tokio::task::spawn_blocking(move || {
+        let on_line = move |line: &str| l.lock().unwrap().read(line, &prog);
+        run_b.download(&run_pid, args, Box::new(on_line))
+    });
+    let exit = tokio::select! {
+        r = &mut run => r.map_err(|e| BuddyError::Other(e.to_string()))?,
+        _ = cancel.cancelled() => {
+            // Ask again until it ends: a cancel that arrives before the run has started is lost.
+            loop {
+                b.cancel(&pid);
+                if tokio::time::timeout(Duration::from_millis(500), &mut run).await.is_ok() {
+                    return Ok(None);
+                }
+            }
+        }
+    };
+    if exit.exit_code != 0 {
+        return Err(map_error(&exit.stderr_tail));
+    }
+    let file = lines.lock().unwrap().file.take();
+    Ok(Some(file))
+}
+
+async fn download_process(
+    j: &MediaJob,
+    args: &[String],
+    cancel: &CancellationToken,
+) -> Result<Saved> {
     let mut child = proc::command(&j.tools.ytdlp)
-        .args(&args)
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -534,8 +788,7 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
     let pid = child.id();
     let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
-    let (mut tail, mut file, mut base, mut last) =
-        (Vec::<String>::new(), None::<String>, 0u64, 0u64);
+    let (mut tail, mut lines) = (Vec::<String>::new(), Lines::default());
     let (mut out_open, mut err_open) = (true, true);
     while out_open || err_open {
         tokio::select! {
@@ -545,17 +798,7 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
                 return Ok(None);
             }
             l = out.next_line(), if out_open => match l {
-                Ok(Some(l)) => {
-                    if let Some(p) = parse_progress(&l) {
-                        if p.downloaded + 1_000_000 < last { base += last; } // the next file (audio after video) started
-                        last = p.downloaded;
-                        j.prog.bytes.store(base + p.downloaded, Relaxed);
-                        if let Some(t) = p.total { j.prog.est.store(base + t, Relaxed); }
-                        j.prog.set_stage(None);
-                    } else if let Some(f) = l.strip_prefix("BUDDYFILE ") {
-                        file = Some(f.trim().to_string());
-                    }
-                }
+                Ok(Some(l)) => lines.read(&l, &j.prog),
                 _ => out_open = false,
             },
             l = err.next_line(), if err_open => match l {
@@ -568,15 +811,7 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
     if !status.success() {
         return Err(map_error(&tail.join("\n")));
     }
-    let path = file.ok_or_else(|| {
-        BuddyError::Other("yt-dlp finished but didn't say where it saved the file.".into())
-    })?;
-    let size = tokio::fs::metadata(&path).await?.len();
-    let name = Path::new(&path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    Ok(Some((name, size)))
+    Ok(Some(lines.file))
 }
 
 #[cfg(test)]
@@ -693,11 +928,15 @@ mod tests {
                 ytdlp: "yt-dlp".into(),
                 ffmpeg: Some("ffmpeg".into()),
                 deno: None,
+                backend: None,
             },
             data_dir: None,
             rate: Some(1000),
             connections: 8,
             prog: Default::default(),
+            ffmpeg: None,
+            ffmpeg_env: vec![],
+            finish: Default::default(),
         };
         let a = download_args(&job, None);
         let n = a.len();
@@ -708,5 +947,19 @@ mod tests {
         assert!(a.contains(&"--embed-subs".to_string()));
         assert!(a.contains(&"--referer".to_string()));
         assert!(a.windows(2).any(|w| w == ["--concurrent-fragments", "8"]));
+
+        let mut job = job;
+        job.spec.format_id = Some("396".into());
+        assert!(download_args(&job, None).contains(&"396+ba/396".to_string()));
+
+        job.spec.format_id = None;
+        job.spec.live = true;
+        let a = download_args(&job, None);
+        assert!(a.contains(&crate::media::presets::Preset::P720.live_selector()));
+        assert!(a.windows(2).any(|w| w == ["--downloader", "m3u8:ffmpeg"]));
+        assert!(a.contains(&"rec.%(ext)s".to_string()));
+        assert!(!a
+            .iter()
+            .any(|x| x == "--embed-subs" || x == "--merge-output-format"));
     }
 }

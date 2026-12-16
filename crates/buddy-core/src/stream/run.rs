@@ -20,6 +20,8 @@ pub struct Progress {
     pub est: AtomicU64,
     pub live: AtomicBool,
     pub stage: Mutex<Option<String>>,
+    /// Set when a finished torrent goes on uploading.
+    pub seed: Mutex<Option<crate::types::SeedStats>>,
 }
 
 impl Progress {
@@ -40,6 +42,7 @@ pub struct StreamJob {
     pub connect_timeout_s: u64,
     pub read_timeout_s: u64,
     pub ffmpeg: Option<PathBuf>,
+    pub ffmpeg_env: Vec<(String, String)>,
     pub limits: Vec<Arc<Limiter>>,
     pub prog: Arc<Progress>,
     /// "Stop recording": ends a live recording and keeps what was saved.
@@ -78,7 +81,7 @@ fn compatible(track_ext: &str, want: &str) -> bool {
     track_ext == want || (track_ext == "mp4" && matches!(want, "mp4" | "m4a" | "m4v" | "mov"))
 }
 
-fn container(ext: &str) -> &'static str {
+pub(crate) fn container(ext: &str) -> &'static str {
     match ext {
         "mkv" => "matroska",
         "webm" => "webm",
@@ -273,7 +276,15 @@ async fn assemble(job: &StreamJob, work: &Path, tracks: &[(&str, Track)]) -> Res
         match &job.ffmpeg {
             Some(ff) => {
                 job.prog.set_stage(Some("Merging video and audio..."));
-                ffmpeg::mux(ff, &joined, &part, container(&want)).await?;
+                ffmpeg::mux(
+                    ff,
+                    &job.ffmpeg_env,
+                    &joined,
+                    &part,
+                    container(&want),
+                    &["-c", "copy"],
+                )
+                .await?;
             }
             None if tracks.len() == 1 => {
                 // No ffmpeg: keep the stream's own format instead of failing.
@@ -296,10 +307,16 @@ async fn assemble(job: &StreamJob, work: &Path, tracks: &[(&str, Track)]) -> Res
 }
 
 async fn finish_file(job: &StreamJob, part: &Path, name: String) -> Result<Done> {
+    let (file_name, size) = place(&job.dir, part, &name).await?;
+    Ok(Done::Completed { file_name, size })
+}
+
+/// Gives a finished file its name in `dir` (or the next free one): the name used and the size.
+pub(crate) async fn place(dir: &Path, part: &Path, name: &str) -> Result<(String, u64)> {
     // Not unique_path straight away: it would count our own part file as taking the name.
-    let mut final_path = job.dir.join(&name);
+    let mut final_path = dir.join(name);
     if final_path.exists() {
-        final_path = naming::unique_path(&job.dir, &name);
+        final_path = naming::unique_path(dir, name);
     }
     let file_name = final_path
         .file_name()
@@ -308,7 +325,7 @@ async fn finish_file(job: &StreamJob, part: &Path, name: String) -> Result<Done>
         .into_owned();
     tokio::fs::rename(part, &final_path).await?;
     let size = tokio::fs::metadata(&final_path).await?.len();
-    Ok(Done::Completed { file_name, size })
+    Ok((file_name, size))
 }
 
 /// Records a live HLS stream until the user stops it (pause and "stop recording" both keep the file).
@@ -403,7 +420,10 @@ async fn record(
                 job.prog.set_stage(Some("Converting..."));
                 let src = job.dir.join(format!("{}.rec.{ext}", job.file_name));
                 tokio::fs::rename(&part, &src).await?;
-                let r = ffmpeg::mux(ff, std::slice::from_ref(&src), &part, container(&want)).await;
+                let inputs = std::slice::from_ref(&src);
+                let copy = &["-c", "copy"];
+                let r =
+                    ffmpeg::mux(ff, &job.ffmpeg_env, inputs, &part, container(&want), copy).await;
                 let _ = tokio::fs::remove_file(&src).await;
                 r?;
             }
