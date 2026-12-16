@@ -103,7 +103,14 @@ pub fn find(data_dir: Option<&Path>, t: Tool) -> Option<PathBuf> {
         }
     }
     let path = std::env::var_os("PATH")?;
+    // A Mac app opened from Finder gets a PATH without Homebrew's folders.
+    let brew: &[&str] = if cfg!(target_os = "macos") {
+        &["/opt/homebrew/bin", "/usr/local/bin"]
+    } else {
+        &[]
+    };
     std::env::split_paths(&path)
+        .chain(brew.iter().map(PathBuf::from))
         .map(|d| d.join(t.exe()))
         .find(|p| p.is_file())
 }
