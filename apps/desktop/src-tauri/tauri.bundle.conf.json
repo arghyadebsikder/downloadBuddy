@@ -1,6 +1,15 @@
 {
   "bundle": {
-    "externalBin": ["binaries/buddy-host"],
-    "resources": { "binaries/tools/": "tools/" }
+    "externalBin": [
+      "binaries/buddy-host"
+    ],
+    "resources": {
+      "binaries/tools/": "tools/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   }
 }
