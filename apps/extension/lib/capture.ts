@@ -3,6 +3,7 @@ import { cookieHeader, fileNameOf, isWebUrl, shouldCapture, type CookieLike } fr
 import type { App, RequestContext } from "./protocol";
 import { cachedSettings, getSettings, saveSettings } from "./settings";
 import { canShowDialog, openDialog } from "./dialog";
+import { turnOffAsking } from "./ask";
 import { hideBrowserUi, showBrowserUi } from "./ui";
 
 const CAPTURE_TIMEOUT_MS = 5000;
@@ -66,12 +67,27 @@ async function throughDialog(native: App, ctx: RequestContext, askAgain: boolean
       else h.set({ state: "ready", file: r.payload });
     });
   }
+  // "Change…" next to the folder: the app shows the system's folder picker, then the file is checked there.
+  let dir: string | undefined;
+  let current: string | undefined = first?.ok ? first.payload?.folder : undefined;
+  void probe.then((r) => { if (r.ok && !dir) current = r.payload?.folder; });
+  h.onPick(async () => {
+    const start = dir ?? current;
+    const r = await native.request("pick_folder", { start }, 10 * 60_000);
+    const folder = r.ok ? (r.payload?.folder as string | null) : null;
+    if (!folder) return;
+    dir = folder;
+    h.set({ state: "checking" });
+    const p = await native.request("probe", { ...ctx, dir }, 10_000);
+    if (p.ok) h.set({ state: "ready", file: p.payload });
+    else h.set({ state: "error", message: p.error?.message });
+  });
   const d = await h.decision;
   if (d.action === "cancel") return "cancelled";
   if (d.action !== "start" && d.action !== "later") return "browser";
   const name = d.fileName?.trim() || (first?.ok ? first.payload?.fileName : undefined) || ctx.fileName;
-  const r = await send({ fileName: name, confirmed: true, start: d.action === "start" });
-  if (d.autoNext && askAgain) await saveSettings({ askBeforeDownload: false });
+  const r = await send({ fileName: name, confirmed: true, start: d.action === "start", dir: d.dir ?? dir, replaceExisting: d.replace || undefined });
+  if (d.autoNext && askAgain) await turnOffAsking(native);
   return r.ok && r.payload?.accepted ? "taken" : "browser";
 }
 

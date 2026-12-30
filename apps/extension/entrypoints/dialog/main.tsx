@@ -16,6 +16,7 @@ function Dialog() {
   const [name, setName] = useState("");
   const [preset, setPreset] = useState("");
   const [auto, setAuto] = useState(false);
+  const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState(false);
   const edited = useRef({ name: false, preset: false });
 
@@ -42,7 +43,7 @@ function Dialog() {
 
   const decide = async (action: DialogDecision["action"]) => {
     setBusy(true);
-    await send({ type: "dialogDecide", id, decision: { action, fileName: name, preset, autoNext: auto } satisfies DialogDecision });
+    await send({ type: "dialogDecide", id, decision: { action, fileName: name, preset, autoNext: auto, replace } satisfies DialogDecision });
     window.close();
   };
 
@@ -72,7 +73,15 @@ function Dialog() {
         <>
           <div className="field"><label>Link</label><input type="text" readOnly value={d.url} title={d.url} /></div>
           <div className="field"><label htmlFor="n">Save as</label><input id="n" type="text" autoFocus value={name} disabled={!ready} onChange={(e) => ((edited.current.name = true), setName(e.target.value))} /></div>
-          <div className="field"><label>Save to</label><span className="val">{d.file?.folder ?? "…"}</span></div>
+          <div className="field"><label>Save to</label><span className="val">{d.file?.folder ?? "…"} <button className="link" disabled={!ready || busy} onClick={() => void send({ type: "dialogPick", id })}>Change…</button></span></div>
+          {ready && d.file?.exists && (
+            <div className="warn" role="group" aria-label="A file with this name exists">
+              <div>A file with this name is already in that folder.</div>
+              <label className="check"><input type="radio" name="clash" checked={!replace} onChange={() => setReplace(false)} /> Keep both (the new one gets another name)</label>
+              <label className="check"><input type="radio" name="clash" checked={replace} onChange={() => setReplace(true)} /> Replace the old file</label>
+            </div>
+          )}
+          {ready && d.file?.inList && <div className="warn">This link is already in Download Buddy's list.</div>}
           <div className="field"><label>Size</label>
             <span className="val">{d.file ? size(d.file.size) : "…"} {d.file && (d.file.resumable ? <span className="chip">Resumable · fast</span> : <span className="chip warn">Can't resume</span>)}</span>
           </div>
@@ -98,7 +107,8 @@ function Dialog() {
 
       <div className="spacer" />
       <label className="check"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-        {video ? `Download videos at once from now on (${recommended}, or the closest)` : "Start downloads at once from now on, without this window"}</label>
+        {video ? `Don't ask again: download videos at once (${recommended}, or the closest)` : "Don't ask again: start downloads at once, without this window"}</label>
+      <div className="muted small">You can turn this window back on in Download Buddy's Settings.</div>
       <div className="foot">
         {video ? <button className="link" disabled={busy} onClick={() => decide("app")}>Open in Download Buddy</button> : <button className="link" disabled={busy} onClick={() => decide("browser")}>Let the browser download it</button>}
         <div className="buttons">

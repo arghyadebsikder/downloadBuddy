@@ -26,6 +26,8 @@ pub struct RequestContext {
     pub confirmed: bool,
     /// The file name is already taken: delete the old file and use the name.
     pub replace_existing: bool,
+    /// A folder the person picked in the browser's window (None: the usual download folder).
+    pub dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

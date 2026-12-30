@@ -58,8 +58,8 @@ function Options() {
       {!MOBILE && (
         <section>
           <h2>Download window</h2>
-          <label><input type="checkbox" checked={s.askBeforeDownload} onChange={(e) => save({ askBeforeDownload: e.target.checked })} /> Show a download window before each download (name, size, folder, Start / Later / Cancel)</label>
-          <p className="muted">Off = automatic: downloads start at once, without a window.</p>
+          <p>The window before each download (name, size, folder, Start / Later / Cancel) is <b>{s.askBeforeDownload ? "on" : "off"}</b>.</p>
+          <p className="muted">This is one switch for the browser and the app. Change it in Download Buddy: Settings, "Ask me before each download starts".</p>
         </section>
       )}
       <section>

@@ -92,6 +92,16 @@ impl Hooks for UiHooks {
             eprintln!("couldn't save the setting: {}", e.message);
         }
     }
+    fn pick_folder(&self, start: Option<String>) -> Option<String> {
+        use tauri_plugin_dialog::DialogExt;
+        let mut d = self.0.dialog().file();
+        if let Some(s) = start.filter(|s| !s.is_empty()) {
+            d = d.set_directory(s);
+        }
+        d.blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    }
     fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool) {
         let _ = self.0.emit(
             "buddy://captured",

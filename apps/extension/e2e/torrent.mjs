@@ -34,7 +34,7 @@ async function main() {
   seeder.stdout.on("data", (d) => (seedPort ||= +d.toString().trim()));
   await until(() => seedPort > 0, 20000, "seeder");
 
-  fs.writeFileSync(path.join(ws.data, "settings.json"), JSON.stringify({ downloadDir: ws.dl, closeToTray: false, torrentDht: false, torrentRatio: 0 }));
+  fs.writeFileSync(path.join(ws.data, "settings.json"), JSON.stringify({ downloadDir: ws.dl, closeToTray: false, torrentDht: false, torrentRatio: 0, settingsVersion: 3, askBeforeDownload: false, showFinishedWindow: false }));
   await run.startApp();
   const cdp = await until(() => chromium.connectOverCDP("http://127.0.0.1:9225").catch(() => null), 20000, "window");
   const app = await until(() => cdp.contexts()[0]?.pages()[0], 10000, "page");

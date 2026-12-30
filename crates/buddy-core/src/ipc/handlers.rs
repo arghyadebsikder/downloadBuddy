@@ -19,6 +19,10 @@ pub trait Hooks: Send + Sync {
     fn open_media(&self, _req: RequestContext) {}
     /// The person ticked "don't ask again" in the browser's window: the app's setting follows.
     fn set_ask_before_download(&self, _on: bool) {}
+    /// Shows the system's folder picker (the browser's window has none). Blocks until it closes.
+    fn pick_folder(&self, _start: Option<String>) -> Option<String> {
+        None
+    }
 }
 
 pub struct Ctx {
@@ -74,6 +78,13 @@ fn validate_fields(c: &mut RequestContext) -> Result<(), String> {
         .is_some_and(|r| http::check_url(r).is_err())
     {
         c.referrer = None; // a referrer that isn't http(s) is just dropped
+    }
+    // Only a full path, as the folder picker gives it, is taken as a folder.
+    if c.dir
+        .as_deref()
+        .is_some_and(|d| long(d, 1024) || !std::path::Path::new(d).is_absolute())
+    {
+        c.dir = None;
     }
     if long(&c.user_agent, 1024)
         || c.file_name.as_deref().is_some_and(|n| long(n, 512))
@@ -139,6 +150,15 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
             )
         }
         // Settings the browser window can change: only "don't ask again" for now.
+        "pick_folder" => {
+            let start = payload.get("start").and_then(Value::as_str).map(String::from);
+            let hooks = ctx.hooks.clone();
+            let picked = tokio::task::spawn_blocking(move || hooks.pick_folder(start))
+                .await
+                .ok()
+                .flatten();
+            ok(&id, json!({ "folder": picked }))
+        }
         "set_pref" => {
             if let Some(on) = payload.get("askBeforeDownload").and_then(Value::as_bool) {
                 ctx.hooks.set_ask_before_download(on);
@@ -259,6 +279,11 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
             let (dir, sorted) = {
                 let c = ctx.cfg.lock().unwrap();
                 (c.download_dir.clone(), c.category_folders)
+            };
+            // A folder picked by hand is used as it is, with no sorting into type folders.
+            let (dir, sorted) = match rc.dir.as_deref().filter(|d| !d.trim().is_empty()) {
+                Some(d) => (std::path::PathBuf::from(d), false),
+                None => (dir, sorted),
             };
             match ctx.engine.probe_within(&rc.url, &h, &dir, 8).await {
                 Ok(p) => {
@@ -393,6 +418,7 @@ pub fn add_request(c: &RequestContext) -> AddRequest {
         source: Some(c.browser.clone()),
         start: c.start.unwrap_or(true),
         replace_existing: c.replace_existing,
+        dir: c.dir.clone().filter(|d| !d.trim().is_empty()).map(Into::into),
         ..Default::default()
     }
 }

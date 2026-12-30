@@ -26,3 +26,6 @@ button:disabled { opacity: .5; cursor: default; }
 button.link { border: 0; padding: 0; color: var(--accent); }
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 label.check { display: flex; gap: 8px; align-items: center; }
+
+.d .warn { border: 1px solid #d97706; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.d .small { font-size: 11.5px; }

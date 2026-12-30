@@ -1,5 +1,6 @@
 import { browser } from "wxt/browser";
 import { contextFor } from "./capture";
+import { turnOffAsking } from "./ask";
 import { canShowDialog, openDialog } from "./dialog";
 import { pickQuality, pickVideoUrl, qualityName, type Quality } from "./pick";
 import type { App } from "./protocol";
@@ -119,6 +120,6 @@ export async function grabVideo(native: App, browserId: string, tab: Tab, stream
   if (d.action !== "start" && d.action !== "later") return { ok: false };
   const preset = d.preset ?? pick;
   const ok = await add(preset, d.action === "start");
-  if (ok && d.autoNext) await saveSettings({ videoAuto: true });
+  if (ok && d.autoNext) await turnOffAsking(native);
   return { ok, label: ok ? (d.action === "start" ? `Downloading ${labelOf(preset)}`.trim() : "Added") : undefined };
 }

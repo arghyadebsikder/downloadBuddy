@@ -106,7 +106,7 @@ export interface DialogData {
   url: string;
   state: "checking" | "ready" | "error";
   message?: string;
-  file?: { fileName: string; size: number | null; resumable: boolean; folder: string; mime?: string | null };
+  file?: { fileName: string; size: number | null; resumable: boolean; folder: string; mime?: string | null; /** A file with this name is already in the folder. */ exists?: boolean; /** The same link is already being downloaded. */ inList?: boolean };
   video?: { title: string; thumbnail?: string | null; live: boolean; qualities: { preset: string; height: number | null; size: number | null }[]; pick: string };
   recommended: number;
 }
@@ -117,6 +117,10 @@ export interface DialogDecision {
   preset?: string;
   /** "Don't show this window again": start downloads at once from now on. */
   autoNext?: boolean;
+  /** The name is taken: replace the old file (otherwise the new one gets another name). */
+  replace?: boolean;
+  /** The folder picked in the window, if it was changed. */
+  dir?: string;
 }
 
 export interface PopupState {

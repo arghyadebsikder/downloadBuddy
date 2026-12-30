@@ -6,7 +6,7 @@ import { Native } from "@/lib/native";
 import { MOBILE, type App, type PopupState } from "@/lib/protocol";
 import { isMagnet } from "@/lib/rules";
 import { grabVideo, sniffedFor, watchStreams } from "@/lib/video";
-import { decide, dialogData, watchDialogs } from "@/lib/dialog";
+import { decide, dialogData, pickFolder, watchDialogs } from "@/lib/dialog";
 import { collectHrefs } from "@/lib/hrefs";
 import { resetBrowserUi } from "@/lib/ui";
 import { adoptDefaults, getSettings, saveSettings, watchSettings } from "@/lib/settings";
@@ -17,6 +17,13 @@ function detectBrowser(): string {
   if (/EdgA?\//.test(navigator.userAgent)) return "edge"; // EdgA is Edge on Android
   if ((navigator as any).brave) return "brave";
   return "chrome";
+}
+
+/** The window before each download is one switch, kept in the app's Settings: the browser follows it. */
+async function followApp(d?: { askBeforeDownload?: boolean }) {
+  if (typeof d?.askBeforeDownload !== "boolean") return;
+  // "Download videos at once" was a second switch in older versions: the one switch rules now.
+  await saveSettings(d.askBeforeDownload ? { askBeforeDownload: true, videoAuto: false } : { askBeforeDownload: false });
 }
 
 export default defineBackground(() => {
@@ -33,8 +40,13 @@ export default defineBackground(() => {
   };
   native.onChange = badge;
   native.onPush = async (kind, payload) => {
-    if (kind === "hello") await adoptDefaults(payload?.defaults ?? {});
-    else if (kind === "settings_changed") await saveSettings(payload ?? {}); // the app's Settings screen wins
+    if (kind === "hello") {
+      await adoptDefaults(payload?.defaults ?? {});
+      await followApp(payload?.defaults);
+    } else if (kind === "settings_changed") {
+      await saveSettings(payload ?? {}); // the app's Settings screen wins
+      await followApp(payload);
+    }
   };
 
   void resetBrowserUi(); // a worker that was stopped while Chrome's download bubble was hidden
@@ -68,6 +80,9 @@ export default defineBackground(() => {
         respond(await grabVideo(native, browserId, { id: tab.id, url: tab.url, title: tab.title, incognito: tab.incognito }, msg.type === "grabStream" ? msg.url : undefined, hrefs));
       } else if (msg?.type === "dialogGet") {
         respond(dialogData(String(msg.id)));
+      } else if (msg?.type === "dialogPick") {
+        await pickFolder(String(msg.id));
+        respond(true);
       } else if (msg?.type === "dialogDecide") {
         decide(String(msg.id), msg.decision);
         respond(true);

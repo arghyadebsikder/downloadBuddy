@@ -25,6 +25,7 @@ struct Rec {
     app_opened: Mutex<u32>,
     videos: Mutex<Vec<RequestContext>>,
     ask: Mutex<Vec<bool>>,
+    picked: Mutex<Option<String>>,
 }
 impl Hooks for Rec {
     fn open_app(&self, _: Option<String>) {
@@ -32,6 +33,9 @@ impl Hooks for Rec {
     }
     fn open_media(&self, r: RequestContext) {
         self.videos.lock().unwrap().push(r);
+    }
+    fn pick_folder(&self, _start: Option<String>) -> Option<String> {
+        self.picked.lock().unwrap().clone()
     }
     fn set_ask_before_download(&self, on: bool) {
         self.ask.lock().unwrap().push(on);
@@ -678,4 +682,34 @@ async fn the_probe_says_when_the_file_is_taken_and_replace_removes_the_old_one()
     let v = wait_for(&mut rig, id, State::Completed).await;
     assert_eq!(v.file_name, "taken.zip");
     assert_eq!(std::fs::metadata(rig.dl.path().join("taken.zip")).unwrap().len(), 1_500_000);
+}
+
+#[tokio::test]
+async fn a_folder_picked_in_the_browser_window_is_used_as_it_is() {
+    let mut rig = rig(|c| c.category_folders = true).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    *rig.hooks.picked.lock().unwrap() = Some(elsewhere.path().to_string_lossy().into_owned());
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let r = c.req("pick_folder", json!({ "start": rig.dl.path().to_string_lossy() })).await;
+    assert_eq!(r["payload"]["folder"], elsewhere.path().to_string_lossy().as_ref(), "{r}");
+
+    let url = format!("{}/file/1500000?seed=3&disposition=pick.zip", rig.base);
+    let mut ctx = ctx_for(&url);
+    ctx["dir"] = json!(elsewhere.path().to_string_lossy());
+    // the probe shows that folder, with no Compressed subfolder
+    let r = c.req("probe", ctx.clone()).await;
+    assert_eq!(r["payload"]["folder"], elsewhere.path().to_string_lossy().as_ref(), "{r}");
+    assert_eq!(r["payload"]["exists"], false);
+    ctx["confirmed"] = json!(true);
+    let r = c.req("capture", ctx).await;
+    let id: DownloadId = r["payload"]["downloadId"].as_str().unwrap().parse().unwrap();
+    wait_for(&mut rig, id, State::Completed).await;
+    assert!(elsewhere.path().join("pick.zip").is_file());
+
+    // A relative or odd folder is ignored: the normal download folder is used.
+    let mut bad = ctx_for(&url);
+    bad["dir"] = json!("..\\..\\somewhere");
+    let r = c.req("probe", bad).await;
+    assert_eq!(r["payload"]["folder"], rig.dl.path().join("Compressed").to_string_lossy().as_ref(), "{r}");
 }
