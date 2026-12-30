@@ -1,6 +1,7 @@
 // Every user-facing sentence lives here: what happened + what to do.
 export const msg = {
   empty: { title: "No downloads yet", hint: "Paste a link above or drag one here." },
+  emptySearch: { title: "No matches", hint: "No download has that in its name or link." },
   emptyFilter: { title: "Nothing here", hint: "Downloads that match this view will show up here." },
   checking: "Checking link…",
   notResumable: "Not resumable · 1 connection",
@@ -20,5 +21,7 @@ export const msg = {
   refreshIntro: "Open the download page again, copy the new link and paste it here. We check it points to the same file before continuing.",
   refreshOk: "Link refreshed. The download is continuing.",
   refreshChecking: "Checking the new link…",
+  batch: (n: number) => `${n} links found. They are added to the queue together, each saved under its own name.`,
+  loginHint: "For sites that use a plain username and password (HTTP Basic). It is kept with the download only until it finishes, then forgotten.",
   checksumHint: "Optional. MD5, SHA-1, SHA-256 or SHA-512; checked when the download finishes.",
 };

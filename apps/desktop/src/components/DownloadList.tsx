@@ -3,9 +3,9 @@ import { ArrowDownToLine } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, errText } from "../api";
 import { msg } from "../messages";
-import { sortFor, matches, useDownloads } from "../store";
+import { sortFor, matches, matchesQuery, useDownloads } from "../store";
 import { DownloadRow } from "./DownloadRow";
-import { ContextMenu, EmptyState } from "./ui";
+import { Button, ContextMenu, Dialog, EmptyState } from "./ui";
 
 const RUNNING = ["downloading", "probing", "queued", "verifying", "waiting"];
 
@@ -16,16 +16,18 @@ interface Props {
 }
 
 export function DownloadList({ onAskRemove, onRefresh, onDetails }: Props) {
-  const { items, filter, selection, select, toast } = useDownloads();
-  const order = sortFor(Object.values(items).filter((v) => matches(v, filter)), filter).map((v) => v.id);
+  const { items, filter, query, selection, select, toast } = useDownloads();
+  const order = sortFor(Object.values(items).filter((v) => matches(v, filter) && matchesQuery(v, query)), filter).map((v) => v.id);
   const ref = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  // "Speed limit…" for the selected downloads: MB per second, empty for no limit.
+  const [limiting, setLimiting] = useState<{ ids: string[]; value: string } | null>(null);
   const v = useVirtualizer({ count: order.length, getScrollElement: () => ref.current, estimateSize: () => 52, overscan: 8 });
   const reorderable = filter === "queued"; // the queue view is in start order and can be rearranged
   const move = (ids: string[], before: string | null) => api.reorder(ids, before).catch((e) => toast("error", errText(e)));
 
-  if (order.length === 0) return <div className="list"><EmptyState icon={<ArrowDownToLine size={56} strokeWidth={1.25} />} {...(Object.keys(items).length === 0 ? msg.empty : msg.emptyFilter)} /></div>;
+  if (order.length === 0) return <div className="list"><EmptyState icon={<ArrowDownToLine size={56} strokeWidth={1.25} />} {...(Object.keys(items).length === 0 ? msg.empty : query.trim() ? msg.emptySearch : msg.emptyFilter)} /></div>;
 
   const rowMenu = (id: string) => {
     const it = items[id];
@@ -42,6 +44,9 @@ export function DownloadList({ onAskRemove, onRefresh, onDetails }: Props) {
     if (it.state === "queued") {
       m.push({ label: "Move to top", run: () => move(sel, order.find((o) => items[o].state === "queued" && !sel.includes(o)) ?? null) });
       m.push({ label: "Move to bottom", run: () => move(sel, null) });
+    }
+    if (["downloading", "queued", "waiting", "paused", "probing"].includes(it.state) && it.kind === "http") {
+      m.push({ label: "Speed limit…", run: () => setLimiting({ ids: sel, value: it.speedLimit ? String(it.speedLimit / 1048576) : "" }) });
     }
     m.push({ label: "Details", run: () => onDetails(id) });
     m.push({ label: "Copy link", run: () => navigator.clipboard.writeText(it.url).then(() => toast("info", "Link copied.")) });
@@ -99,6 +104,19 @@ export function DownloadList({ onAskRemove, onRefresh, onDetails }: Props) {
           })}
         </div>
       </div>
+      {limiting && (() => {
+        const mb = Number(limiting.value);
+        const apply = (rate: number | null) => { limiting.ids.forEach((i) => api.setSpeedLimit(i, rate).catch((e) => toast("error", errText(e)))); setLimiting(null); };
+        return (
+          <Dialog title="Speed limit for this download" onClose={() => setLimiting(null)} actions={<><Button onClick={() => setLimiting(null)}>Cancel</Button><Button onClick={() => apply(null)}>No limit</Button><Button variant="primary" disabled={!(mb > 0)} onClick={() => apply(Math.round(mb * 1048576))}>Set limit</Button></>}>
+            <div className="field">
+              <label htmlFor="dl-lim">Maximum speed (MB per second)</label>
+              <input id="dl-lim" type="number" min={0.1} step={0.5} autoFocus value={limiting.value} onChange={(e) => setLimiting({ ...limiting, value: e.target.value })} onKeyDown={(e) => e.key === "Enter" && mb > 0 && apply(Math.round(mb * 1048576))} />
+              <span className="help">Only this download is slowed down. The limit for all downloads is in the status bar.</span>
+            </div>
+          </Dialog>
+        );
+      })()}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={rowMenu(menu.id).map((i) => ({ ...i, run: () => { setMenu(null); i.run(); } }))} onClose={() => setMenu(null)} />}
     </>
   );

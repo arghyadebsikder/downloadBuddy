@@ -56,6 +56,18 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         </select>
       </div>
       <div className="field check"><label><input type="checkbox" checked={s.startWithSystem} onChange={(e) => set("startWithSystem", e.target.checked)} /> Start Download Buddy when I sign in (in the tray)</label></div>
+      <div className="field"><label>Windows</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.askBeforeDownload} onChange={(e) => set("askBeforeDownload", e.target.checked)} /> Ask me before each download starts (name, size and folder, from the browser and from links added here)</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.showFinishedWindow} onChange={(e) => set("showFinishedWindow", e.target.checked)} /> Show a window when a download finishes</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.finishedSound} disabled={!s.showFinishedWindow} onChange={(e) => set("finishedSound", e.target.checked)} /> Play a sound with it</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.clipboardWatch} onChange={(e) => set("clipboardWatch", e.target.checked)} /> Offer to download a file link when I copy one</label></div>
+      <div className="field">
+        <label htmlFor="s-proxy">Proxy</label>
+        <select id="s-proxy" value={s.proxyMode} onChange={(e) => set("proxyMode", e.target.value as Settings["proxyMode"])}>
+          <option value="system">Use the system's proxy</option><option value="none">No proxy</option><option value="manual">My own proxy</option>
+        </select>
+        {s.proxyMode === "manual" && <input id="s-proxy-url" type="text" aria-label="Proxy address" placeholder="http://host:8080 or socks5://host:1080 (a login can go in front: user:password@host)" value={s.proxyUrl} onChange={(e) => set("proxyUrl", e.target.value)} />}
+      </div>
       <div className="field">
         <label htmlFor="s-ratio">Torrents: keep uploading until this ratio (0 = don't upload after finishing)</label>
         <input id="s-ratio" type="number" min={0} max={100} step={0.1} value={s.torrentRatio} onChange={(e) => set("torrentRatio", Math.max(0, +e.target.value || 0))} />
@@ -105,7 +117,6 @@ function BrowserTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k
         {rows?.map((r) => <div key={r.id} className="brow"><Globe size={16} /><span style={{ flex: 1 }}>{browserName(r.id) === "your browser" ? r.name : r.name}</span>{chip(r)}</div>)}
       </div>
       <div><Button loading={busy} onClick={async () => { setBusy(true); try { setRows(await api.repairIntegration()); } finally { setBusy(false); } }}>Repair integration</Button></div>
-      <div className="field check"><label><input type="checkbox" checked={s.askBeforeCaptured} onChange={(e) => set("askBeforeCaptured", e.target.checked)} /> Ask before starting captured downloads</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.capturePrivate} onChange={(e) => set("capturePrivate", e.target.checked)} /> Also capture downloads from private windows</label></div>
       <div className="field">
         <label htmlFor="s-min">Capture files larger than (MB)</label>

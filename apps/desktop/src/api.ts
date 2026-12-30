@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, MediaSpec, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction } from "./types";
+import type { Finished, AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, MediaSpec, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction } from "./types";
 
 export const api = {
   probeUrl: (url: string, dir?: string, headers?: [string, string][]) => invoke<ProbeInfo>("probe_url", { url, dir, headers }),
@@ -33,6 +33,8 @@ export const api = {
   torrentAdd: (info: TorrentInfo, files: number[] | null, dir?: string) => invoke<string>("torrent_add", { info, files, dir }),
   takeOpened: () => invoke<string | null>("take_opened"),
   cancelFinish: () => invoke<void>("cancel_finish"),
+  finishedItems: () => invoke<Finished[]>("finished_items"),
+  closeFinished: () => invoke<void>("close_finished"),
   pickTorrentFile: async () => (await open({ filters: [{ name: "Torrent files", extensions: ["torrent"] }] })) as string | null,
   pickFolder: async (defaultPath?: string) => (await open({ directory: true, defaultPath })) as string | null,
 };
@@ -52,6 +54,7 @@ export interface Handlers {
   captured(e: { id: string; fileName: string; browser: string; refreshed: boolean }): void;
   openTorrent(): void;
   queueFinished(e: { action: FinishAction; seconds: number }): void;
+  settings(s: Settings): void;
 }
 
 export async function listenAll(h: Handlers) {
@@ -68,6 +71,7 @@ export async function listenAll(h: Handlers) {
     listen<AddBatch>("buddy://select-links", (e) => h.selectLinks(e.payload)),
     listen<RequestContext>("buddy://open-media", (e) => h.openMedia(e.payload)),
     listen("buddy://open-torrent", () => h.openTorrent()),
+    listen<Settings>("buddy://settings", (e) => h.settings(e.payload)),
     listen<{ action: FinishAction; seconds: number }>("buddy://queue-finished", (e) => h.queueFinished(e.payload)),
     listen<{ id: string; fileName: string; browser: string; refreshed: boolean }>("buddy://captured", (e) => h.captured(e.payload)),
   ]);

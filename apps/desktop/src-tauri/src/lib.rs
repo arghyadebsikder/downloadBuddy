@@ -18,6 +18,7 @@ use tauri::{
     window::{ProgressBarState, ProgressBarStatus},
     AppHandle, Emitter, Manager, State as TState, WindowEvent,
 };
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
 mod system;
@@ -34,6 +35,23 @@ struct App {
     link_headers: Mutex<HashMap<String, Vec<(String, String)>>>,
     /// Bumped to cancel a pending "sleep / shut down when done".
     finish_round: std::sync::atomic::AtomicU64,
+    /// What the "download finished" window lists, and whether it is about to open.
+    finished: Mutex<Vec<Finished>>,
+    finished_pending: std::sync::atomic::AtomicBool,
+}
+
+/// One line of the window that opens when downloads finish (or fail).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Finished {
+    id: DownloadId,
+    file_name: String,
+    size: Option<u64>,
+    dir: String,
+    /// How long it ran, in seconds.
+    seconds: u64,
+    ok: bool,
+    error: Option<String>,
 }
 
 /// What browser requests do inside the window.
@@ -65,6 +83,14 @@ impl Hooks for UiHooks {
     fn open_media(&self, req: RequestContext) {
         show_main(&self.0);
         let _ = self.0.emit("buddy://open-media", req);
+    }
+    fn set_ask_before_download(&self, on: bool) {
+        let app = self.0.state::<App>();
+        let mut c = app.cfg.lock().unwrap().clone();
+        c.ask_before_download = on;
+        if let Err(e) = apply_settings(&self.0, &app, c) {
+            eprintln!("couldn't save the setting: {}", e.message);
+        }
     }
     fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool) {
         let _ = self.0.emit(
@@ -419,8 +445,9 @@ fn get_settings(app: TState<'_, App>) -> Config {
     app.cfg.lock().unwrap().clone()
 }
 
-#[tauri::command]
-fn set_settings(handle: AppHandle, app: TState<'_, App>, settings: Config) -> R<Config> {
+/// Checks, saves and applies new settings everywhere: the engine, autostart, the browsers and
+/// every window of the app.
+fn apply_settings(handle: &AppHandle, app: &App, settings: Config) -> R<Config> {
     let mut c = Config {
         data_dir: Some(app.data_dir.clone()),
         ..settings
@@ -429,12 +456,157 @@ fn set_settings(handle: AppHandle, app: TState<'_, App>, settings: Config) -> R<
     c.save(&app.data_dir.join("settings.json"))
         .map_err(|e| err("E_SETTINGS", format!("Couldn't save settings: {e}")))?;
     app.engine.set_config(c.clone())?;
-    system::set_autostart(&handle, c.start_with_system);
+    system::set_autostart(handle, c.start_with_system);
     *app.cfg.lock().unwrap() = c.clone();
     if let Some(ipc) = app.ipc.lock().unwrap().as_ref() {
         ipc.settings_changed(&c); // browsers pick up changes made here
     }
+    let _ = handle.emit("buddy://settings", &c);
     Ok(c)
+}
+
+#[tauri::command]
+fn set_settings(handle: AppHandle, app: TState<'_, App>, settings: Config) -> R<Config> {
+    apply_settings(&handle, &app, settings)
+}
+
+// ---------- the "download finished" window ----------
+
+#[tauri::command]
+fn finished_items(app: TState<'_, App>) -> Vec<Finished> {
+    app.finished.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn close_finished(handle: AppHandle, app: TState<'_, App>) {
+    app.finished.lock().unwrap().clear();
+    if let Some(w) = handle.get_webview_window("finished") {
+        let _ = w.close();
+    }
+}
+
+/// Queues a line for the window. Several downloads that end within a moment share one window.
+fn note_finished(app: &AppHandle, v: &DownloadView, ok: bool, seconds: u64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let st = app.state::<App>();
+    if !st.cfg.lock().unwrap().show_finished_window {
+        return;
+    }
+    st.finished.lock().unwrap().push(Finished {
+        id: v.id,
+        file_name: v.file_name.clone(),
+        size: v.size,
+        dir: v.dir.to_string_lossy().into_owned(),
+        seconds,
+        ok,
+        error: v.error.as_ref().map(|e| e.message.clone()),
+    });
+    if st.finished_pending.swap(true, SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        app.state::<App>().finished_pending.store(false, SeqCst);
+        show_finished(&app);
+    });
+}
+
+fn show_finished(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("finished") {
+        let _ = app.emit_to("finished", "buddy://finished", ());
+        let _ = w.show();
+        return;
+    }
+    let (w, h) = (440.0, 280.0);
+    let mut b = tauri::WebviewWindowBuilder::new(
+        app,
+        "finished",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Download Buddy")
+    .inner_size(w, h)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false);
+    // Bottom right of the screen, above the taskbar, like IDM's.
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let s = m.scale_factor();
+        let (size, pos) = (m.size(), m.position());
+        let x = pos.x as f64 / s + size.width as f64 / s - w - 16.0;
+        let y = pos.y as f64 / s + size.height as f64 / s - h - 72.0;
+        b = b.position(x.max(0.0), y.max(0.0));
+    }
+    if let Err(e) = b.build() {
+        eprintln!("couldn't open the finished window: {e}");
+    }
+}
+
+// ---------- copied links ----------
+
+/// Is this copied text a link to a file worth offering to download?
+fn download_link(text: &str, extensions: &[String]) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() || t.len() > 4096 || t.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if t.starts_with("magnet:?") {
+        return Some(t.into());
+    }
+    if !(t.starts_with("http://") || t.starts_with("https://")) {
+        return None;
+    }
+    let path = t.split(['?', '#']).next().unwrap_or(t);
+    let ext = path.rsplit('/').next()?.rsplit_once('.')?.1.to_ascii_lowercase();
+    extensions
+        .iter()
+        .any(|e| e.eq_ignore_ascii_case(&ext))
+        .then(|| t.into())
+}
+
+/// Watches the clipboard (when the setting is on) and offers to download a copied file link.
+fn watch_clipboard(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = app.clipboard().read_text().unwrap_or_default();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            let st = app.state::<App>();
+            let (on, exts) = {
+                let c = st.cfg.lock().unwrap();
+                (c.clipboard_watch, c.capture_extensions.clone())
+            };
+            if !on {
+                last = app.clipboard().read_text().unwrap_or_default();
+                continue;
+            }
+            let Ok(now) = app.clipboard().read_text() else { continue };
+            if now == last {
+                continue;
+            }
+            last = now.clone();
+            let Some(url) = download_link(&now, &exts) else { continue };
+            // A link copied out of the app itself ("Copy link") is already in the list.
+            let engine = st.engine.clone();
+            let known = tauri::async_runtime::block_on(async move {
+                engine.list().await.iter().any(|v| v.url == url)
+            });
+            if known {
+                continue;
+            }
+            if let Some(url) = download_link(&now, &exts) {
+                let ua = st.cfg.lock().unwrap().user_agent.clone();
+                UiHooks(app.clone()).open_add(RequestContext {
+                    url,
+                    user_agent: ua,
+                    browser: "clipboard".into(),
+                    ..Default::default()
+                });
+            }
+        }
+    });
 }
 
 fn show_main(app: &AppHandle) {
@@ -457,6 +629,10 @@ fn quit(app: &AppHandle) {
 fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
     tauri::async_runtime::spawn(async move {
         let mut sizes: HashMap<DownloadId, u64> = HashMap::new();
+        // The last state of each download, and when it started running, to notice the moment it
+        // finishes (a state that is already "completed" when the app starts is not news).
+        let mut states: HashMap<DownloadId, State> = HashMap::new();
+        let mut started: HashMap<DownloadId, std::time::Instant> = HashMap::new();
         loop {
             let ev = match rx.recv().await {
                 Ok(e) => e,
@@ -465,11 +641,29 @@ fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
             };
             match ev {
                 Event::Added(v) => {
+                    states.insert(v.id, v.state);
                     sizes.insert(v.id, v.size.unwrap_or(0));
                     let _ = app.emit("buddy://added", v);
                 }
                 Event::State(v) => {
                     sizes.insert(v.id, v.size.unwrap_or(0));
+                    if v.state == State::Downloading {
+                        started.entry(v.id).or_insert_with(std::time::Instant::now);
+                    }
+                    let before = states.insert(v.id, v.state);
+                    if let Some(before) = before {
+                        let secs = started
+                            .get(&v.id)
+                            .map(|t| t.elapsed().as_secs())
+                            .unwrap_or(0);
+                        if before != State::Completed && v.state == State::Completed {
+                            note_finished(&app, &v, true, secs);
+                            started.remove(&v.id);
+                        } else if before != State::Failed && v.state == State::Failed {
+                            note_finished(&app, &v, false, secs);
+                            started.remove(&v.id);
+                        }
+                    }
                     if v.state != State::Downloading {
                         update_window(&app, &[], &sizes);
                     }
@@ -491,6 +685,8 @@ fn forward(app: AppHandle, mut rx: tokio::sync::broadcast::Receiver<Event>) {
                 Event::QueueFinished { action } => finish_later(&app, action),
                 Event::Removed { id } => {
                     sizes.remove(&id);
+                    states.remove(&id);
+                    started.remove(&id);
                     let _ = app.emit("buddy://removed", json!({ "id": id }));
                 }
             }
@@ -631,6 +827,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -667,9 +864,12 @@ pub fn run() {
                 opened: Mutex::new(system::torrent_arg(&std::env::args().collect::<Vec<_>>())),
                 link_headers: Default::default(),
                 finish_round: Default::default(),
+                finished: Default::default(),
+                finished_pending: Default::default(),
             });
             forward(app.handle().clone(), rx);
             setup_tray(app.handle())?;
+            watch_clipboard(app.handle().clone());
             // Browser integration: tell browsers where buddy-host is, then listen for it.
             registrar::register_hosts(&data_dir, &registrar::host_exe());
             let handle = app.handle().clone();
@@ -704,6 +904,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|w, ev| {
+            // The small "finished" window just closes.
+            if w.label() == "finished" {
+                if let WindowEvent::Destroyed = ev {
+                    w.app_handle().state::<App>().finished.lock().unwrap().clear();
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 api.prevent_close();
                 let app = w.app_handle();
@@ -749,7 +956,9 @@ pub fn run() {
             torrent_add,
             take_opened,
             cancel_finish,
-            stop_seeding
+            stop_seeding,
+            finished_items,
+            close_finished
         ])
         .run(tauri::generate_context!())
         .expect("error while running Download Buddy");

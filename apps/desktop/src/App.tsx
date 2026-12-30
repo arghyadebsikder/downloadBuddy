@@ -16,7 +16,7 @@ import { Button, Dialog, Toasts } from "./components/ui";
 import { browserName, initFromRequest, mediaFromRequest, type AddInit } from "./browsers";
 import { isLink, isTorrent, isTorrentFile } from "./format";
 import { msg } from "./messages";
-import { useDownloads } from "./store";
+import { applyTheme, useDownloads } from "./store";
 import type { AddBatch, FinishAction, MediaInit } from "./types";
 
 let listening = false; // register the Tauri listeners once, even under StrictMode
@@ -63,6 +63,7 @@ export default function App() {
       openMedia: (r) => setMedia(mediaFromRequest(r)),
       openTorrent: openedByTheSystem,
       queueFinished: (e) => setFinishing(e),
+      settings: (c) => { useDownloads.setState({ settings: c }); applyTheme(c.theme); },
       captured: (e) =>
         e.refreshed
           ? s.toast("success", `Continuing ${e.fileName} with the new link.`)
@@ -94,7 +95,8 @@ export default function App() {
     };
     const onPaste = (e: ClipboardEvent) => {
       const t = e.clipboardData?.getData("text")?.trim() ?? "";
-      if (!modal() && !typing() && (isLink(t) || isTorrent(t))) setAdding(t);
+      const several = t.split(/\s+/).filter(isLink).length > 1;
+      if (!modal() && !typing() && (isLink(t) || isTorrent(t) || several)) setAdding(t);
     };
     const onDrop = (e: DragEvent) => {
       e.preventDefault();

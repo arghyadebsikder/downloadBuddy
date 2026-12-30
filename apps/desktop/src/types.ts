@@ -111,7 +111,13 @@ export interface Settings {
   speedLimit: number | null;
   settingsVersion: number;
   categoryFolders: boolean;
-  askBeforeCaptured: boolean;
+  /** One switch for the window before every download (browser captures, video grabs, links added here). */
+  askBeforeDownload: boolean;
+  showFinishedWindow: boolean;
+  finishedSound: boolean;
+  clipboardWatch: boolean;
+  proxyMode: "system" | "none" | "manual";
+  proxyUrl: string;
   captureExtensions: string[];
   captureMinSize: number;
   captureExcludedSites: string[];
@@ -300,4 +306,17 @@ export interface AddRequest {
   checksum?: string;
   headers?: [string, string][];
   source?: string;
+  /** The name is taken: delete the old file and use it. */
+  replaceExisting?: boolean;
+}
+
+/** One line of the window that opens when downloads finish. */
+export interface Finished {
+  id: string;
+  fileName: string;
+  size: number | null;
+  dir: string;
+  seconds: number;
+  ok: boolean;
+  error: string | null;
 }

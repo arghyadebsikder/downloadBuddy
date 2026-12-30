@@ -22,9 +22,18 @@ export const matches = (v: DownloadView, f: Filter) => {
   }
 };
 
+/** The search box: matches the file name or the link. */
+export const matchesQuery = (v: DownloadView, q: string) => {
+  const t = q.trim().toLowerCase();
+  return !t || v.fileName.toLowerCase().includes(t) || v.url.toLowerCase().includes(t);
+};
+
 interface S {
   items: Record<string, DownloadView>;
   filter: Filter;
+  query: string;
+  setQuery(q: string): void;
+  clearCompleted(): Promise<void>;
   selection: Set<string>;
   anchor: string | null;
   settings: Settings | null;
@@ -65,6 +74,14 @@ export const sortFor = (items: DownloadView[], f: Filter) =>
 export const useDownloads = create<S>((set, get) => ({
   items: {},
   filter: "all",
+  query: "",
+  setQuery: (query) => set({ query, selection: new Set() }),
+  async clearCompleted() {
+    const ids = Object.values(get().items).filter((v) => v.state === "completed" && !v.seeding).map((v) => v.id);
+    if (!ids.length) return get().toast("info", "No finished downloads to clear.");
+    await api.remove(ids, false).catch((e) => get().toast("error", errText(e)));
+    get().toast("success", `Cleared ${ids.length} finished ${ids.length === 1 ? "download" : "downloads"} from the list. The files are still on your disk.`);
+  },
   selection: new Set(),
   anchor: null,
   settings: null,
@@ -115,8 +132,8 @@ export const useDownloads = create<S>((set, get) => ({
 
   setFilter: (filter) => set({ filter, selection: new Set(), anchor: null }),
   visible: () => {
-    const { items, filter } = get();
-    return sortFor(Object.values(items).filter((v) => matches(v, filter)), filter).map((v) => v.id);
+    const { items, filter, query } = get();
+    return sortFor(Object.values(items).filter((v) => matches(v, filter) && matchesQuery(v, query)), filter).map((v) => v.id);
   },
 
   select(id, mode) {

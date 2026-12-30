@@ -26,6 +26,9 @@ input, select, button { font: inherit; color: inherit; }
 .toolbar { height: 48px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .toolbar .link { flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); user-select: text; }
 .toolbar .link:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.toolbar .search { display: flex; align-items: center; gap: 6px; height: 32px; width: 170px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text-muted); }
+.toolbar .search:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.toolbar .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: inherit; color: var(--text); }
 .toolbar .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
 
 /* list */
@@ -67,7 +70,7 @@ input, select, button { font: inherit; color: inherit; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > label { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
-.field input[type="text"], .field input[type="number"], .field select { height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); width: 100%; }
+.field input[type="text"], .field input[type="password"], .field input[type="number"], .field select { height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); width: 100%; }
 .field.err input { border-color: var(--st-error); }
 .field .msg { font-size: 11.5px; color: var(--st-error); }
 .field .help { font-size: 11.5px; color: var(--text-muted); }
@@ -170,3 +173,19 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .picklist .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rule { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 10px; display: grid; gap: 8px; }
 .rule-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+
+/* the "download finished" window */
+.fin { height: 100vh; box-sizing: border-box; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); color: var(--text); user-select: text; }
+.fin h1 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.fin .ok { color: var(--st-done); } .fin .bad { color: var(--st-error); }
+.fin-one { display: flex; gap: 12px; align-items: flex-start; min-height: 0; }
+.fin-one .ficon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: var(--radius); background: var(--surface); }
+.fin-one > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fin .n { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin .muted { color: var(--text-muted); font-size: 12px; }
+.fin .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-list { margin: 0; padding: 0; list-style: none; overflow: auto; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); }
+.fin-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.fin-list .s { color: var(--text-muted); font-size: 11.5px; }
+.fin .check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); margin-top: auto; }
+.fin .actions { display: flex; justify-content: flex-end; gap: 8px; }
