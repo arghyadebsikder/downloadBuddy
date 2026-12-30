@@ -36,6 +36,7 @@ impl Rig {
     async fn new() -> Rig {
         let data = tempfile::tempdir().unwrap();
         let cfg = Config {
+            ask_before_download: false,
             download_dir: data.path().into(),
             category_folders: false,
             data_dir: Some(data.path().into()),

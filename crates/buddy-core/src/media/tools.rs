@@ -243,7 +243,7 @@ pub async fn install_from(
 ) -> Result<PathBuf> {
     let dir = tools_dir(data_dir);
     tokio::fs::create_dir_all(&dir).await?;
-    let client = reqwest::Client::builder()
+    let client = crate::http::with_proxy(reqwest::Client::builder())
         .user_agent("DownloadBuddy-tools")
         .connect_timeout(std::time::Duration::from_secs(30))
         .read_timeout(std::time::Duration::from_secs(60))

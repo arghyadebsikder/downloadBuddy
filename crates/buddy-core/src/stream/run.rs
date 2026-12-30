@@ -95,7 +95,7 @@ pub(crate) fn container(ext: &str) -> &'static str {
 }
 
 async fn inner(job: &StreamJob, cancel: &CancellationToken) -> Result<Done> {
-    let client = reqwest::Client::builder()
+    let client = crate::http::with_proxy(reqwest::Client::builder())
         .user_agent(&job.user_agent)
         .connect_timeout(Duration::from_secs(job.connect_timeout_s))
         .read_timeout(Duration::from_secs(job.read_timeout_s))

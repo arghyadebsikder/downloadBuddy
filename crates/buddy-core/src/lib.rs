@@ -55,7 +55,7 @@ pub struct Engine;
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: mpsc::UnboundedSender<Command>,
-    client: reqwest::Client,
+    client: Arc<std::sync::RwLock<reqwest::Client>>,
     ua: String,
     data_dir: Option<std::path::PathBuf>,
     torrents: Arc<torrent::Torrents>,
@@ -79,6 +79,7 @@ impl Engine {
         cfg: Config,
         backend: Option<Arc<dyn MediaBackend>>,
     ) -> (EngineHandle, broadcast::Receiver<Event>) {
+        http::set_proxy(&cfg.proxy_mode, &cfg.proxy_url);
         let (tx, rx) = mpsc::unbounded_channel();
         let (evt, evt_rx) = broadcast::channel(4096);
         let store = match &cfg.data_dir {
@@ -96,7 +97,7 @@ impl Engine {
         }
         let handle = EngineHandle {
             tx,
-            client: http::probe_client(&cfg.user_agent),
+            client: Arc::new(std::sync::RwLock::new(http::probe_client(&cfg.user_agent))),
             ua: cfg.user_agent.clone(),
             data_dir: cfg.data_dir.clone(),
             torrents: Default::default(),
@@ -120,6 +121,10 @@ fn gone<T>(_: T) -> BuddyError {
 }
 
 impl EngineHandle {
+    fn client(&self) -> reqwest::Client {
+        self.client.read().unwrap().clone()
+    }
+
     pub fn send(&self, cmd: Command) -> error::Result<()> {
         self.tx.send(cmd).map_err(gone)
     }
@@ -158,6 +163,8 @@ impl EngineHandle {
     }
 
     pub fn set_config(&self, cfg: Config) -> error::Result<()> {
+        http::set_proxy(&cfg.proxy_mode, &cfg.proxy_url);
+        *self.client.write().unwrap() = http::probe_client(&cfg.user_agent);
         self.send(Command::SetConfig(cfg))
     }
 
@@ -184,9 +191,10 @@ impl EngineHandle {
         secs: u64,
     ) -> error::Result<ProbeInfo> {
         let h: HeaderMap = http::header_map(headers);
+        let client = self.client();
         let mut p = tokio::time::timeout(
             std::time::Duration::from_secs(secs),
-            http::probe(&self.client, url, &h),
+            http::probe(&client, url, &h),
         )
         .await
         .map_err(|_| BuddyError::Timeout)??;
@@ -212,9 +220,10 @@ impl EngineHandle {
 
     async fn probe_raw(&self, url: &str, headers: &[(String, String)]) -> error::Result<ProbeInfo> {
         let h: HeaderMap = http::header_map(headers);
+        let client = self.client();
         tokio::time::timeout(
             std::time::Duration::from_secs(15),
-            http::probe(&self.client, url, &h),
+            http::probe(&client, url, &h),
         )
         .await
         .map_err(|_| BuddyError::Timeout)?
@@ -284,7 +293,7 @@ impl EngineHandle {
         playlist: bool,
     ) -> error::Result<media::resolver::Resolution> {
         media::resolver::resolve(
-            &self.client,
+            &self.client(),
             self.data_dir.as_deref(),
             self.backend.as_ref(),
             url,

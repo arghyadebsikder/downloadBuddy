@@ -17,6 +17,8 @@ pub trait Hooks: Send + Sync {
     fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool);
     /// "Download this video": `url` is the page or the stream link, `file_name` the page title.
     fn open_media(&self, _req: RequestContext) {}
+    /// The person ticked "don't ask again" in the browser's window: the app's setting follows.
+    fn set_ask_before_download(&self, _on: bool) {}
 }
 
 pub struct Ctx {
@@ -135,6 +137,13 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                 &id,
                 json!({ "appVersion": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL, "defaults": ext_defaults(&c) }),
             )
+        }
+        // Settings the browser window can change: only "don't ask again" for now.
+        "set_pref" => {
+            if let Some(on) = payload.get("askBeforeDownload").and_then(Value::as_bool) {
+                ctx.hooks.set_ask_before_download(on);
+            }
+            ok(&id, json!({}))
         }
         "capture" => {
             let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
@@ -263,6 +272,10 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                     } else {
                         dir
                     };
+                    let exists = folder.join(crate::http::naming::sanitize(&name)).is_file();
+                    let in_list = ctx.engine.list().await.iter().any(|v| {
+                        v.url == rc.url && !matches!(v.state, State::Failed | State::Completed)
+                    });
                     let torrent = name.to_ascii_lowercase().ends_with(".torrent")
                         || p.mime
                             .as_deref()
@@ -270,7 +283,8 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                     ok(
                         &id,
                         json!({ "fileName": name, "size": p.size, "resumable": p.ranges,
-                                "mime": p.mime, "folder": folder.to_string_lossy(), "torrent": torrent }),
+                                "mime": p.mime, "folder": folder.to_string_lossy(), "torrent": torrent,
+                                "exists": exists, "inList": in_list }),
                     )
                 }
                 Err(e) => err(&id, &e.code(), &e.message()),
@@ -378,6 +392,7 @@ pub fn add_request(c: &RequestContext) -> AddRequest {
         headers: headers_of(c.cookies.as_deref(), c.referrer.as_deref(), &c.user_agent),
         source: Some(c.browser.clone()),
         start: c.start.unwrap_or(true),
+        replace_existing: c.replace_existing,
         ..Default::default()
     }
 }

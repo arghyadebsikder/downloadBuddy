@@ -253,6 +253,8 @@ pub struct AddRequest {
     /// A stream or media download: `spec` says what to fetch.
     pub kind: Kind,
     pub spec: Option<serde_json::Value>,
+    /// The file name is already taken: delete that file and use the name as it is.
+    pub replace_existing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

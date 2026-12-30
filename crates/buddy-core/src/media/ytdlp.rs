@@ -58,6 +58,10 @@ impl Tools {
             a.push("--js-runtimes".into());
             a.push(format!("deno:{}", d.to_string_lossy()));
         }
+        if let Some(p) = crate::http::proxy_arg() {
+            a.push("--proxy".into());
+            a.push(p); // "" = no proxy, even if the system has one
+        }
         a
     }
 }

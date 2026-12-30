@@ -12,9 +12,62 @@ use reqwest::header::{
 };
 use std::time::Duration;
 
+/// How requests reach the internet: the system's proxy (the default), none, or one the person typed.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ProxySetting {
+    #[default]
+    System,
+    None,
+    Manual(reqwest::Url),
+}
+
+static PROXY: std::sync::RwLock<ProxySetting> = std::sync::RwLock::new(ProxySetting::System);
+
+/// Understands `host:port` and `http://`, `https://`, `socks5://` addresses (with an optional
+/// `user:password@`). None when it isn't one.
+pub fn proxy_from(text: &str) -> Option<reqwest::Url> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let with_scheme = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
+    let u = reqwest::Url::parse(&with_scheme).ok()?;
+    (matches!(u.scheme(), "http" | "https" | "socks5" | "socks5h") && u.host_str().is_some()).then_some(u)
+}
+
+/// Applied to every client built from now on (running downloads keep theirs until they restart).
+pub fn set_proxy(mode: &str, url: &str) {
+    let p = match mode {
+        "none" => ProxySetting::None,
+        "manual" => proxy_from(url).map(ProxySetting::Manual).unwrap_or_default(),
+        _ => ProxySetting::System,
+    };
+    *PROXY.write().unwrap() = p;
+}
+
+/// The proxy to give yt-dlp (`--proxy`): None leaves it to yt-dlp, "" means no proxy.
+pub fn proxy_arg() -> Option<String> {
+    match &*PROXY.read().unwrap() {
+        ProxySetting::System => None,
+        ProxySetting::None => Some(String::new()),
+        ProxySetting::Manual(u) => Some(u.to_string()),
+    }
+}
+
+pub fn with_proxy(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    match &*PROXY.read().unwrap() {
+        ProxySetting::System => b,
+        ProxySetting::None => b.no_proxy(),
+        ProxySetting::Manual(u) => match reqwest::Proxy::all(u.clone()) {
+            Ok(p) => b.proxy(p),
+            Err(_) => b,
+        },
+    }
+}
+
 /// Probe client: HTTP/2 allowed.
 pub fn probe_client(ua: &str) -> reqwest::Client {
-    reqwest::Client::builder()
+    with_proxy(reqwest::Client::builder())
         .user_agent(ua)
         .connect_timeout(Duration::from_secs(30))
         .build()
@@ -23,7 +76,7 @@ pub fn probe_client(ua: &str) -> reqwest::Client {
 
 /// Segment client: HTTP/1.1 only, so every worker gets its own TCP connection.
 pub fn segment_client(ua: &str, connect_s: u64, read_s: u64) -> reqwest::Client {
-    reqwest::Client::builder()
+    with_proxy(reqwest::Client::builder())
         .user_agent(ua)
         .http1_only()
         .connect_timeout(Duration::from_secs(connect_s))
