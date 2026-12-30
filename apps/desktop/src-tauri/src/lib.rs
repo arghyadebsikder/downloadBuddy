@@ -645,6 +645,7 @@ pub fn run() {
                         .join("DownloadBuddy")
                 });
             std::fs::create_dir_all(&data_dir)?;
+            system::sweep_replaced_programs();
             let mut cfg = Config::load(&data_dir.join("settings.json"));
             cfg.data_dir = Some(data_dir.clone());
             // Runs in the tray from sign-in on, like IDM (on by default; Settings turns it off).
