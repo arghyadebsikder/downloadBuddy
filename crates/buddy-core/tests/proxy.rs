@@ -15,13 +15,17 @@ async fn proxy(count: Arc<AtomicUsize>) -> u16 {
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
-            let Ok((mut c, _)) = l.accept().await else { return };
+            let Ok((mut c, _)) = l.accept().await else {
+                return;
+            };
             let count = count.clone();
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 16 * 1024];
                 let mut n = 0;
                 loop {
-                    let Ok(k) = c.read(&mut buf[n..]).await else { return };
+                    let Ok(k) = c.read(&mut buf[n..]).await else {
+                        return;
+                    };
                     if k == 0 {
                         return;
                     }
@@ -34,10 +38,17 @@ async fn proxy(count: Arc<AtomicUsize>) -> u16 {
                 let first = head.lines().next().unwrap_or("");
                 let mut parts = first.split(' ');
                 let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-                let Some(rest) = target.strip_prefix("http://") else { return };
-                let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((rest, "/".into()));
+                let Some(rest) = target.strip_prefix("http://") else {
+                    return;
+                };
+                let (host, path) = rest
+                    .split_once('/')
+                    .map(|(h, p)| (h, format!("/{p}")))
+                    .unwrap_or((rest, "/".into()));
                 count.fetch_add(1, SeqCst);
-                let Ok(mut up) = TcpStream::connect(host).await else { return };
+                let Ok(mut up) = TcpStream::connect(host).await else {
+                    return;
+                };
                 let rewritten = head.replacen(first, &format!("{method} {path} HTTP/1.1"), 1);
                 let rewritten = rewritten.replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n");
                 let _ = up.write_all(rewritten.as_bytes()).await;
@@ -58,7 +69,11 @@ async fn download(base: &str, dir: &std::path::Path, proxy_mode: &str, proxy_url
         ..Default::default()
     });
     let id = h
-        .add(AddRequest { url: format!("{base}/file/300000?seed=1&disposition=p.bin"), start: true, ..Default::default() })
+        .add(AddRequest {
+            url: format!("{base}/file/300000?seed=1&disposition=p.bin"),
+            start: true,
+            ..Default::default()
+        })
         .await;
     let Ok(id) = id else { return false };
     let r = tokio::time::timeout(Duration::from_secs(20), async {
@@ -79,19 +94,32 @@ async fn download(base: &str, dir: &std::path::Path, proxy_mode: &str, proxy_url
 
 #[tokio::test]
 async fn downloads_use_the_proxy_that_was_typed_in() {
-    let base = format!("http://{}", test_server::serve(([127, 0, 0, 1], 0).into()).await);
+    let base = format!(
+        "http://{}",
+        test_server::serve(([127, 0, 0, 1], 0).into()).await
+    );
     let count = Arc::new(AtomicUsize::new(0));
     let port = proxy(count.clone()).await;
 
     let d = tempfile::tempdir().unwrap();
-    assert!(download(&base, d.path(), "manual", &format!("127.0.0.1:{port}")).await, "through the proxy");
+    assert!(
+        download(&base, d.path(), "manual", &format!("127.0.0.1:{port}")).await,
+        "through the proxy"
+    );
     assert!(count.load(SeqCst) > 0, "the proxy carried the requests");
-    assert_eq!(std::fs::metadata(d.path().join("p.bin")).unwrap().len(), 300_000);
+    assert_eq!(
+        std::fs::metadata(d.path().join("p.bin")).unwrap().len(),
+        300_000
+    );
 
     let before = count.load(SeqCst);
     let d2 = tempfile::tempdir().unwrap();
     assert!(download(&base, d2.path(), "none", "").await, "direct");
-    assert_eq!(count.load(SeqCst), before, "no proxy: nothing goes through it");
+    assert_eq!(
+        count.load(SeqCst),
+        before,
+        "no proxy: nothing goes through it"
+    );
 
     // A proxy that is not there: the download fails instead of silently going around it.
     let d3 = tempfile::tempdir().unwrap();

@@ -303,7 +303,12 @@ impl Manager {
         // "Replace": the person chose to overwrite a file of this name, so remove it now and the
         // name is free again. A download still in progress under that name is left alone.
         if req.replace_existing && req.kind != Kind::Torrent {
-            if let Some(n) = req.file_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            if let Some(n) = req
+                .file_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
                 let old = dir.join(naming::sanitize(n));
                 let in_use = self.entries.values().any(|e| {
                     e.rec.dir == dir

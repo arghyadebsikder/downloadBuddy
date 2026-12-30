@@ -80,12 +80,16 @@ pub fn power(action: FinishAction) {
 /// The installer renames programs that were running during an update to `*.exe.old<n>`. Delete
 /// those once nothing runs from them any more (whatever is still running just stays).
 pub fn sweep_replaced_programs() {
-    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
     else {
         return;
     };
     for d in [dir.clone(), dir.join("tools")] {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             if name.contains(".exe.old") {

@@ -195,7 +195,9 @@ impl Config {
             return Err("The proxy must be the system's, none or manual.".into());
         }
         if self.proxy_mode == "manual" && crate::http::proxy_from(&self.proxy_url).is_none() {
-            return Err("The proxy address must look like http://host:port or socks5://host:port.".into());
+            return Err(
+                "The proxy address must look like http://host:port or socks5://host:port.".into(),
+            );
         }
         std::fs::create_dir_all(&self.download_dir)
             .map_err(|_| "The download folder can't be created.".to_string())?;
@@ -243,7 +245,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("settings.json");
         // Written by 0.5.1: the old name of the switch, explicitly off.
-        std::fs::write(&p, "{\"settingsVersion\": 2, \"askBeforeCaptured\": false, \"maxActive\": 4}").unwrap();
+        std::fs::write(
+            &p,
+            "{\"settingsVersion\": 2, \"askBeforeCaptured\": false, \"maxActive\": 4}",
+        )
+        .unwrap();
         let mut c = Config::load(&p);
         assert!(c.ask_before_download && c.show_finished_window);
         assert_eq!(c.max_active, 4);

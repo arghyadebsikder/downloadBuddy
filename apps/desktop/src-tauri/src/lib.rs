@@ -570,7 +570,12 @@ fn download_link(text: &str, extensions: &[String]) -> Option<String> {
         return None;
     }
     let path = t.split(['?', '#']).next().unwrap_or(t);
-    let ext = path.rsplit('/').next()?.rsplit_once('.')?.1.to_ascii_lowercase();
+    let ext = path
+        .rsplit('/')
+        .next()?
+        .rsplit_once('.')?
+        .1
+        .to_ascii_lowercase();
     extensions
         .iter()
         .any(|e| e.eq_ignore_ascii_case(&ext))
@@ -592,12 +597,16 @@ fn watch_clipboard(app: AppHandle) {
                 last = app.clipboard().read_text().unwrap_or_default();
                 continue;
             }
-            let Ok(now) = app.clipboard().read_text() else { continue };
+            let Ok(now) = app.clipboard().read_text() else {
+                continue;
+            };
             if now == last {
                 continue;
             }
             last = now.clone();
-            let Some(url) = download_link(&now, &exts) else { continue };
+            let Some(url) = download_link(&now, &exts) else {
+                continue;
+            };
             // A link copied out of the app itself ("Copy link") is already in the list.
             let engine = st.engine.clone();
             let known = tauri::async_runtime::block_on(async move {
@@ -917,7 +926,12 @@ pub fn run() {
             // The small "finished" window just closes.
             if w.label() == "finished" {
                 if let WindowEvent::Destroyed = ev {
-                    w.app_handle().state::<App>().finished.lock().unwrap().clear();
+                    w.app_handle()
+                        .state::<App>()
+                        .finished
+                        .lock()
+                        .unwrap()
+                        .clear();
                 }
                 return;
             }

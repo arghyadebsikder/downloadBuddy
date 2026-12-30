@@ -30,16 +30,23 @@ pub fn proxy_from(text: &str) -> Option<reqwest::Url> {
     if t.is_empty() {
         return None;
     }
-    let with_scheme = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
+    let with_scheme = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("http://{t}")
+    };
     let u = reqwest::Url::parse(&with_scheme).ok()?;
-    (matches!(u.scheme(), "http" | "https" | "socks5" | "socks5h") && u.host_str().is_some()).then_some(u)
+    (matches!(u.scheme(), "http" | "https" | "socks5" | "socks5h") && u.host_str().is_some())
+        .then_some(u)
 }
 
 /// Applied to every client built from now on (running downloads keep theirs until they restart).
 pub fn set_proxy(mode: &str, url: &str) {
     let p = match mode {
         "none" => ProxySetting::None,
-        "manual" => proxy_from(url).map(ProxySetting::Manual).unwrap_or_default(),
+        "manual" => proxy_from(url)
+            .map(ProxySetting::Manual)
+            .unwrap_or_default(),
         _ => ProxySetting::System,
     };
     *PROXY.write().unwrap() = p;

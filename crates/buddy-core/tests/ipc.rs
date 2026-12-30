@@ -630,11 +630,16 @@ async fn the_browser_window_follows_the_apps_ask_setting_and_can_turn_it_off() {
     let hello = c.line().await.unwrap();
     let _ = hello;
     let r = c
-        .req("hello", json!({ "extVersion": "1", "browser": "chrome", "protocol": PROTOCOL }))
+        .req(
+            "hello",
+            json!({ "extVersion": "1", "browser": "chrome", "protocol": PROTOCOL }),
+        )
         .await;
     assert_eq!(r["payload"]["defaults"]["askBeforeDownload"], true, "{r}");
     // "Don't ask again" in the browser's window
-    let r = c.req("set_pref", json!({ "askBeforeDownload": false })).await;
+    let r = c
+        .req("set_pref", json!({ "askBeforeDownload": false }))
+        .await;
     assert_eq!(r["ok"], true);
     assert_eq!(*rig.hooks.ask.lock().unwrap(), vec![false]);
     // the app's Settings screen changing it reaches the browser
@@ -667,10 +672,17 @@ async fn the_probe_says_when_the_file_is_taken_and_replace_removes_the_old_one()
     keep["confirmed"] = json!(true);
     keep["fileName"] = json!("taken.zip");
     let r = c.req("capture", keep).await;
-    let id: DownloadId = r["payload"]["downloadId"].as_str().unwrap().parse().unwrap();
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let v = wait_for(&mut rig, id, State::Completed).await;
     assert_eq!(v.file_name, "taken 1.zip");
-    assert_eq!(std::fs::read(rig.dl.path().join("taken.zip")).unwrap(), b"old");
+    assert_eq!(
+        std::fs::read(rig.dl.path().join("taken.zip")).unwrap(),
+        b"old"
+    );
 
     // Replace: the old file goes and the name is reused.
     let mut rep = ctx_for(&url);
@@ -678,10 +690,19 @@ async fn the_probe_says_when_the_file_is_taken_and_replace_removes_the_old_one()
     rep["fileName"] = json!("taken.zip");
     rep["replaceExisting"] = json!(true);
     let r = c.req("capture", rep).await;
-    let id: DownloadId = r["payload"]["downloadId"].as_str().unwrap().parse().unwrap();
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let v = wait_for(&mut rig, id, State::Completed).await;
     assert_eq!(v.file_name, "taken.zip");
-    assert_eq!(std::fs::metadata(rig.dl.path().join("taken.zip")).unwrap().len(), 1_500_000);
+    assert_eq!(
+        std::fs::metadata(rig.dl.path().join("taken.zip"))
+            .unwrap()
+            .len(),
+        1_500_000
+    );
 }
 
 #[tokio::test]
@@ -691,19 +712,36 @@ async fn a_folder_picked_in_the_browser_window_is_used_as_it_is() {
     *rig.hooks.picked.lock().unwrap() = Some(elsewhere.path().to_string_lossy().into_owned());
     let mut c = Client::connect(&rig, &rig.token).await;
     c.line().await;
-    let r = c.req("pick_folder", json!({ "start": rig.dl.path().to_string_lossy() })).await;
-    assert_eq!(r["payload"]["folder"], elsewhere.path().to_string_lossy().as_ref(), "{r}");
+    let r = c
+        .req(
+            "pick_folder",
+            json!({ "start": rig.dl.path().to_string_lossy() }),
+        )
+        .await;
+    assert_eq!(
+        r["payload"]["folder"],
+        elsewhere.path().to_string_lossy().as_ref(),
+        "{r}"
+    );
 
     let url = format!("{}/file/1500000?seed=3&disposition=pick.zip", rig.base);
     let mut ctx = ctx_for(&url);
     ctx["dir"] = json!(elsewhere.path().to_string_lossy());
     // the probe shows that folder, with no Compressed subfolder
     let r = c.req("probe", ctx.clone()).await;
-    assert_eq!(r["payload"]["folder"], elsewhere.path().to_string_lossy().as_ref(), "{r}");
+    assert_eq!(
+        r["payload"]["folder"],
+        elsewhere.path().to_string_lossy().as_ref(),
+        "{r}"
+    );
     assert_eq!(r["payload"]["exists"], false);
     ctx["confirmed"] = json!(true);
     let r = c.req("capture", ctx).await;
-    let id: DownloadId = r["payload"]["downloadId"].as_str().unwrap().parse().unwrap();
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     wait_for(&mut rig, id, State::Completed).await;
     assert!(elsewhere.path().join("pick.zip").is_file());
 
@@ -711,5 +749,9 @@ async fn a_folder_picked_in_the_browser_window_is_used_as_it_is() {
     let mut bad = ctx_for(&url);
     bad["dir"] = json!("..\\..\\somewhere");
     let r = c.req("probe", bad).await;
-    assert_eq!(r["payload"]["folder"], rig.dl.path().join("Compressed").to_string_lossy().as_ref(), "{r}");
+    assert_eq!(
+        r["payload"]["folder"],
+        rig.dl.path().join("Compressed").to_string_lossy().as_ref(),
+        "{r}"
+    );
 }

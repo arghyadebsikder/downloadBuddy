@@ -9,21 +9,21 @@ A fast, reliable download manager (IDM-style) built on one Rust engine.
 - `apps/extension` Chrome and Firefox extension, plus a build for phone browsers
 - `apps/android` Kotlin app that runs the engine through `crates/buddy-ffi`
 
-## Install Download Buddy 0.5.1 (step by step)
+## Install Download Buddy 0.5.2 (step by step)
 
 ### 1. Get the right file
 
 | Your device | File to install | Where it is |
 |---|---|---|
-| Windows 10 or 11 (64-bit) | `Download Buddy_0.5.1_x64-setup.exe` | GitHub artifact `download-buddy-windows`, or `release\` if you built it |
-| Mac with Apple chip (M1 or newer) | `Download Buddy_0.5.1_aarch64.dmg` | GitHub artifact `download-buddy-macos-apple-silicon` |
-| Mac with Intel chip | `Download Buddy_0.5.1_x64.dmg` | GitHub artifact `download-buddy-macos-intel` |
-| Ubuntu, Debian, Mint | `Download Buddy_0.5.1_amd64.deb` | GitHub artifact `download-buddy-linux` |
-| Fedora, openSUSE | `Download Buddy-0.5.1-1.x86_64.rpm` | GitHub artifact `download-buddy-linux` |
-| Other 64-bit Linux | `Download Buddy_0.5.1_amd64.AppImage` | GitHub artifact `download-buddy-linux` |
-| Android 8 or newer | `Download-Buddy-0.5.1-android.apk` | `release\` on the Windows PC that built it |
-| Chrome, Edge, Brave | `download-buddy-extension-0.5.1-chrome.zip` | `release\` on the Windows PC that built it |
-| Firefox (computer) | `download-buddy-extension-0.5.1-firefox.zip` | `release\` on the Windows PC that built it |
+| Windows 10 or 11 (64-bit) | `Download Buddy_0.5.2_x64-setup.exe` | GitHub artifact `download-buddy-windows`, or `release\` if you built it |
+| Mac with Apple chip (M1 or newer) | `Download Buddy_0.5.2_aarch64.dmg` | GitHub artifact `download-buddy-macos-apple-silicon` |
+| Mac with Intel chip | `Download Buddy_0.5.2_x64.dmg` | GitHub artifact `download-buddy-macos-intel` |
+| Ubuntu, Debian, Mint | `Download Buddy_0.5.2_amd64.deb` | GitHub artifact `download-buddy-linux` |
+| Fedora, openSUSE | `Download Buddy-0.5.2-1.x86_64.rpm` | GitHub artifact `download-buddy-linux` |
+| Other 64-bit Linux | `Download Buddy_0.5.2_amd64.AppImage` | GitHub artifact `download-buddy-linux` |
+| Android 8 or newer | `Download-Buddy-0.5.2-android.apk` | `release\` on the Windows PC that built it |
+| Chrome, Edge, Brave | `download-buddy-extension-0.5.2-chrome.zip` | `release\` on the Windows PC that built it |
+| Firefox (computer) | `download-buddy-extension-0.5.2-firefox.zip` | `release\` on the Windows PC that built it |
 
 **How to download a GitHub artifact**
 
@@ -41,7 +41,7 @@ GitHub deletes artifacts after 90 days. To make new ones, press **Run workflow**
 ### 2. Windows
 
 1. If an older Download Buddy is running, right-click its icon near the clock and choose **Quit**.
-2. Double-click `Download Buddy_0.5.1_x64-setup.exe`.
+2. Double-click `Download Buddy_0.5.2_x64-setup.exe`.
 3. If you see "Windows protected your PC", click **More info**, then **Run anyway**. It appears
    because the app has no paid publisher certificate.
 4. Follow the installer, then open **Download Buddy** from the Start menu.
@@ -65,20 +65,20 @@ Open a terminal in the folder that holds the file, then run the lines for your s
 **Ubuntu, Debian, Mint**
 
 ```bash
-sudo apt install "./Download Buddy_0.5.1_amd64.deb"
+sudo apt install "./Download Buddy_0.5.2_amd64.deb"
 ```
 
 **Fedora** (on openSUSE use `zypper` instead of `dnf`)
 
 ```bash
-sudo dnf install "./Download Buddy-0.5.1-1.x86_64.rpm"
+sudo dnf install "./Download Buddy-0.5.2-1.x86_64.rpm"
 ```
 
 **AppImage** (no installing)
 
 ```bash
-chmod +x "Download Buddy_0.5.1_amd64.AppImage"
-./"Download Buddy_0.5.1_amd64.AppImage"
+chmod +x "Download Buddy_0.5.2_amd64.AppImage"
+./"Download Buddy_0.5.2_amd64.AppImage"
 ```
 
 If the AppImage does not start, install FUSE 2 (`sudo apt install libfuse2`, or `libfuse2t64` on
@@ -88,7 +88,7 @@ The installers need Ubuntu 22.04, Debian 12 or an equally new system.
 
 ### 5. Android
 
-1. Copy `Download-Buddy-0.5.1-android.apk` to the phone (USB cable, Google Drive, or similar).
+1. Copy `Download-Buddy-0.5.2-android.apk` to the phone (USB cable, Google Drive, or similar).
 2. On the phone, tap the file in the **Files** app.
 3. If asked, tap **Settings**, turn on **Allow from this source**, go back and tap **Install**.
 4. If Play Protect warns you, tap **More details**, then **Install anyway**.
@@ -103,7 +103,7 @@ Every installer already carries yt-dlp, FFmpeg and the other helpers. Nothing el
 
 Install and open the desktop app first.
 
-1. Unzip `download-buddy-extension-0.5.1-chrome.zip` into a folder you will keep, for example
+1. Unzip `download-buddy-extension-0.5.2-chrome.zip` into a folder you will keep, for example
    `Documents\DownloadBuddyExtension`. If you delete the folder, the extension stops working.
 2. In the address bar type `chrome://extensions` (Edge: `edge://extensions`, Brave:
    `brave://extensions`).
@@ -119,7 +119,7 @@ Flatpak and Snap versions of browsers on Linux can't connect to the app.
 The extension is not signed by Mozilla, so normal Firefox only loads it until you close Firefox.
 
 1. Type `about:debugging#/runtime/this-firefox` in the address bar.
-2. Click **Load Temporary Add-on** and choose `download-buddy-extension-0.5.1-firefox.zip`.
+2. Click **Load Temporary Add-on** and choose `download-buddy-extension-0.5.2-firefox.zip`.
 3. Repeat this after every restart of Firefox.
 
 To keep it installed, use Firefox Developer Edition: set `xpinstall.signatures.required` to `false`

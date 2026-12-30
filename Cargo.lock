@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "buddy-core",
  "fastrand",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "aes",
  "axum",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-ffi"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "buddy-core",
  "jni 0.22.5",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "buddy-host"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dirs 6.0.0",
  "serde_json",
@@ -1566,7 +1566,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "download-buddy"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "buddy-core",
  "dirs 6.0.0",
@@ -6130,7 +6130,7 @@ dependencies = [
 
 [[package]]
 name = "test-server"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "aes",
  "axum",
@@ -6571,7 +6571,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "uniffi",
 ]

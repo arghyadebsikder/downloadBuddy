@@ -151,7 +151,10 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
         }
         // Settings the browser window can change: only "don't ask again" for now.
         "pick_folder" => {
-            let start = payload.get("start").and_then(Value::as_str).map(String::from);
+            let start = payload
+                .get("start")
+                .and_then(Value::as_str)
+                .map(String::from);
             let hooks = ctx.hooks.clone();
             let picked = tokio::task::spawn_blocking(move || hooks.pick_folder(start))
                 .await
@@ -418,7 +421,11 @@ pub fn add_request(c: &RequestContext) -> AddRequest {
         source: Some(c.browser.clone()),
         start: c.start.unwrap_or(true),
         replace_existing: c.replace_existing,
-        dir: c.dir.clone().filter(|d| !d.trim().is_empty()).map(Into::into),
+        dir: c
+            .dir
+            .clone()
+            .filter(|d| !d.trim().is_empty())
+            .map(Into::into),
         ..Default::default()
     }
 }
