@@ -1,0 +1,15 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: input
+    attributes: { label: Download Buddy version }
+    validations: { required: true }
+  - type: input
+    attributes: { label: "System (and browser, if the extension is involved)", placeholder: "Windows 11, Firefox 140" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What did you do, what happened, what did you expect }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: A public link that shows it (remove anything private) }
