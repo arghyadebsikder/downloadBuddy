@@ -234,6 +234,20 @@
     <string name="battery_settings">Battery settings</string>
     <string name="notification_settings">Notification settings</string>
     <string name="version">Download Buddy %s</string>
+    <string name="app_update_daily">Check for new versions once a day</string>
+    <string name="app_update_check">Check for updates</string>
+    <string name="app_update_checking">Checking…</string>
+    <string name="app_update_latest">You have the latest version.</string>
+    <string name="app_update_ready">Version %s is ready.</string>
+    <string name="app_update_now">Update</string>
+    <string name="app_update_install">Install</string>
+    <string name="app_update_later">Later</string>
+    <string name="app_update_downloading">Downloading version %1$s… %2$d%%</string>
+    <string name="app_update_check_failed">Couldn\'t check for updates: %s</string>
+    <string name="app_update_failed">Couldn\'t update: %s</string>
+    <string name="app_update_incomplete">The download stopped early. Try again to continue it.</string>
+    <string name="app_update_damaged">The downloaded file is damaged. Try again.</string>
+    <string name="app_update_wrong">That file can\'t be installed over this app.</string>
     <string name="open_source">Download Buddy is open source. It is built with yt-dlp, FFmpeg, youtubedl-android, librqbit and other open-source software, each under its own licence.</string>
     <string-array name="days">
         <item>Mon</item>

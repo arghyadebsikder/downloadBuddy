@@ -16,6 +16,8 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as BuddyApp
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        // The installer that was downloaded has done its work.
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) java.io.File(app.cacheDir, "updates").deleteRecursively()
         if (!app.prefs.pending) return
         // Android 14+ brings back our persisted job by itself, and Android 15 won't let a dataSync
         // service start from here; before that the service may.

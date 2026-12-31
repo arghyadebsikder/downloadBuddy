@@ -23,6 +23,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
       - run: cargo fmt --all --check
+      - name: Check the update list writer
+        run: node --test scripts/make-update-manifest.test.mjs
       - name: cargo test --workspace
         shell: bash
         run: |
@@ -125,4 +127,52 @@ jobs:
           set -o pipefail
           node e2e/firefox.mjs 2>&1 | tee e2e-firefox.log && exit 0
           echo "::error::$(grep -E -A3 '^(PASS|FAIL)' e2e-firefox.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
+
+  # A real self-update on Windows: build two versions with a throw-away key, install the first,
+  # and let it update itself to the second while a download is running.
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v6
+        with: { version: 10 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Build two installers
+        shell: bash
+        run: |
+          set -o pipefail
+          (
+            set -e
+            mkdir -p work/update
+            cd apps/desktop
+            pnpm install
+            pnpm tauri signer generate --ci -p "" -w "$RUNNER_TEMP/test.key" > /dev/null
+            export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/test.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+            for build in old:1.0.0 new:1.0.1; do
+              name=${build%:*} version=${build#*:}
+              printf '{"version":"%s","plugins":{"updater":{"pubkey":"%s","endpoints":["http://127.0.0.1:8765/latest.json"],"dangerousInsecureTransportProtocol":true}}}' \
+                "$version" "$(cat "$RUNNER_TEMP/test.key.pub")" > src-tauri/tauri.rehearsal.conf.json
+              pnpm bundle --bundles nsis --config src-tauri/tauri.update.conf.json --config src-tauri/tauri.rehearsal.conf.json
+              cp ../../target/release/bundle/nsis/*_${version}_x64-setup.exe ../../work/update/$name-setup.exe
+              cp ../../target/release/bundle/nsis/*_${version}_x64-setup.exe.sig ../../work/update/$name-setup.exe.sig
+            done
+            cd ../..
+            cargo build --release -p test-server
+            cd apps/extension && pnpm install
+          ) 2>&1 | tee build.log && exit 0
+          echo "::error::$(tail -n 20 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
+      - name: Open the app's debugging port
+        run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v download-buddy.exe /t REG_SZ /d "--remote-debugging-port=9223" /f
+        shell: pwsh
+      - name: Update the installed app
+        shell: bash
+        working-directory: apps/extension
+        run: |
+          set -o pipefail
+          node e2e/update.mjs ../../work/update 2>&1 | tee e2e-update.log && exit 0
+          echo "::error::$(grep -E -A3 '^(PASS|FAIL)|^ ' e2e-update.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit 1

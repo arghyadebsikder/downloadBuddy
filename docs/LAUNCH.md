@@ -6,6 +6,12 @@ Everything here is free.
 
 - [x] License: GPL-3.0, in the `LICENSE` file.
 - [ ] GitHub > Settings > Code security: turn on **Private vulnerability reporting**.
+- [ ] Make the key that signs updates. On your PC, in the project folder, run
+      `powershell -ExecutionPolicy Bypass -File scripts\setup-update-key.ps1`, follow what it says,
+      and commit the change it makes. **Do this before the first release:** an app that went out
+      without the key can never update itself, so a tagged build fails until it is there.
+- [ ] Keep a copy of the key file (`.tauri\download-buddy-update.key` in your user folder), its
+      password, and the Android keystore somewhere safe, away from this computer.
 - [ ] Merge the release branch into `main`.
 - [ ] Optional, for a Firefox extension that stays installed: create a key at
       https://addons.mozilla.org/developers/addon/api/key/ and save it under repository
@@ -15,8 +21,17 @@ Everything here is free.
 
 1. `git tag v1.0.0` then `git push origin v1.0.0`. GitHub builds everything and makes a **draft**
    release (about half an hour).
-2. Build the signed APK ([ANDROID.md](ANDROID.md)) and attach it to the draft.
-3. Try the installers on the computers you can reach, then press **Publish release**.
+2. Build the signed APK ([ANDROID.md](ANDROID.md)) and attach it to the draft. Android phones are
+   only offered a release that has an `.apk`.
+3. Try the installers on the computers you can reach, then press **Publish release**. Installed
+   apps are offered the new version within a day. Do not tick "pre-release": they skip those.
+
+## Every later release
+
+Raise the version number in `apps/desktop/src-tauri/tauri.conf.json`, in the `Cargo.toml` of the app
+and of each crate, in both `package.json` files, and `versionName` **and** `versionCode` in
+`apps/android/app/build.gradle.kts`. Then follow **Release** above with the new tag. If a release
+turns out bad, publish a fixed one with a higher number: apps never go back to an older version.
 
 ## Free places to list it, after the release
 

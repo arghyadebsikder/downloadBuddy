@@ -12,6 +12,8 @@ you or your downloads is sent to its authors.
 - Torrents: other peers and trackers see your IP address and which torrent you share. With DHT on
   (Settings), so does the DHT network.
 - yt-dlp, FFmpeg and Deno updates come from GitHub and the FFmpeg build site used for macOS.
+- Once a day the desktop and Android apps ask GitHub whether a newer Download Buddy has been
+  released. GitHub sees your IP address and the app's version. Turn this off in Settings.
 - If you set a proxy, requests go through it.
 
 ## What the browser extension handles

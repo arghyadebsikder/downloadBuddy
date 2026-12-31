@@ -22,6 +22,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
 mod system;
+mod update;
 
 struct App {
     engine: EngineHandle,
@@ -884,6 +885,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--background"]),
@@ -922,6 +924,7 @@ pub fn run() {
                 finished: Default::default(),
                 finished_pending: Default::default(),
             });
+            app.manage(update::Found::default());
             forward(app.handle().clone(), rx);
             setup_tray(app.handle())?;
             watch_clipboard(app.handle().clone());
@@ -953,7 +956,10 @@ pub fn run() {
                 });
             }
             // Started by the browser extension: stay in the tray until the user opens the window.
-            if !std::env::args().any(|a| a == "--background") {
+            // After an update the installer starts the app with the old arguments: whoever pressed
+            // "Update" wants to see the window again.
+            let updated = update::take_restart_marker(&app.state::<App>().data_dir);
+            if updated || !std::env::args().any(|a| a == "--background") {
                 show_main(app.handle());
             }
             Ok(())
@@ -1022,7 +1028,9 @@ pub fn run() {
             cancel_finish,
             stop_seeding,
             finished_items,
-            close_finished
+            close_finished,
+            update::check_update,
+            update::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Download Buddy");

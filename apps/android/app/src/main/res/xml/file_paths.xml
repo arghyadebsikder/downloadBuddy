@@ -1,5 +1,6 @@
-<!-- Only the download folder can be shared out. -->
+<!-- Only the download folder can be shared out, and the app's own update for Android to install. -->
 <paths>
     <external-files-path name="downloads" path="Download/" />
     <files-path name="internal" path="downloads/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

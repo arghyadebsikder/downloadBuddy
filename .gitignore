@@ -25,3 +25,4 @@ dist
 /release
 # Fetched by scripts/fetch-tools.mjs
 /apps/android/app/src/main/res/raw/ytdlp
+apps/desktop/src-tauri/tauri.rehearsal.conf.json

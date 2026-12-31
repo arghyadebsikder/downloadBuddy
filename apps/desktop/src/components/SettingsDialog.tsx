@@ -7,6 +7,7 @@ import { CHOICES, LABEL } from "../media";
 import type { BrowserRow, Preset, Settings } from "../types";
 import { ToolsPanel } from "./ToolsPanel";
 import { ScheduleTab } from "./ScheduleTab";
+import { UpdateSettings } from "./UpdateBar";
 import { Button, Dialog } from "./ui";
 
 export function SettingsDialog({ onClose }: { onClose(): void }) {
@@ -69,6 +70,8 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         </select>
       </div>
       <div className="field check"><label><input type="checkbox" checked={s.startWithSystem} onChange={(e) => set("startWithSystem", e.target.checked)} /> Start Download Buddy when I sign in (in the tray)</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.checkUpdates} onChange={(e) => set("checkUpdates", e.target.checked)} /> Check for new versions of Download Buddy once a day</label></div>
+      <UpdateSettings />
       <h3>Windows</h3>
       <div className="field check"><label><input type="checkbox" checked={s.askBeforeDownload} onChange={(e) => set("askBeforeDownload", e.target.checked)} /> Ask me before each download starts (name, size and folder, from the browser and from links added here)</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.showFinishedWindow} onChange={(e) => set("showFinishedWindow", e.target.checked)} /> Show a window when a download finishes</label></div>

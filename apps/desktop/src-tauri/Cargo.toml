@@ -20,6 +20,8 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"
 reqwest = { workspace = true }
+# The updater uses this newer reqwest: turn on SOCKS for it too, so a SOCKS proxy works there.
+updater-reqwest = { package = "reqwest", version = "0.13", default-features = false, features = ["socks"] }
 buddy-core = { path = "../../../crates/buddy-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -29,3 +31,6 @@ dirs = "6"
 [features]
 # `pnpm tauri build` turns this on: the window loads the bundled UI instead of the dev server.
 custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2.14.1"

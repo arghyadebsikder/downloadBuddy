@@ -338,7 +338,10 @@ fun DownloadsScreen(
                     onRemove = { deletingFiles = false; deleting = selected },
                 )
                 searching -> SearchBar(query, { query = it }, filter, { filter = it }, ::closeSearch)
-                else -> Header(totals(shown), shown.isEmpty(), { searching = true }, onSettings)
+                else -> Column {
+                    Header(totals(shown), shown.isEmpty(), { searching = true }, onSettings)
+                    UpdateBanner()
+                }
             }
         },
         bottomBar = {

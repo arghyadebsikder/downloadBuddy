@@ -12,6 +12,8 @@ foreach ($tool in "cargo", "cargo-ndk", "node", "git") {
 }
 # In PowerShell, "bash" is usually the Linux subsystem's. The script needs the one from Git.
 $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) "bin\bash.exe"
+# git can also come first on the PATH from a subfolder of Git (mingw64\bin): then look where Git installs.
+if (-not (Test-Path $bash)) { $bash = Join-Path $env:ProgramFiles "Git\bin\bash.exe" }
 if (-not (Test-Path $bash)) { throw "Git Bash was not found at $bash" }
 if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA "Android\Sdk" }
 

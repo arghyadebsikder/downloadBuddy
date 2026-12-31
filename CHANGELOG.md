@@ -14,5 +14,6 @@ First public release.
 - Android shows one notification for one download, and several no longer swap places.
 - A window before each download and one when it finishes; search, several links at once, replace or
   keep both, sign-in, per-download speed limit, proxy settings, clipboard watching.
+- The desktop and Android apps offer new versions and install them.
 - The proxy password is kept in the system's credential store.
 - The Windows installer updates cleanly while the browser is open.

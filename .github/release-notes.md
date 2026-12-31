@@ -16,3 +16,5 @@ Pick the file for your computer. Step-by-step instructions, including what to do
 | Phone browsers with extensions | `...mobile.zip` |
 
 `SHA256SUMS.txt` lets you check that a download is complete and unchanged.
+
+After installing this once, the desktop and Android apps offer later versions themselves.
