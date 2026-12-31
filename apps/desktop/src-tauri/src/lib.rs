@@ -123,11 +123,11 @@ fn browser_rows(app: &App) -> Vec<BrowserRow> {
     let seen = app.ctx.seen_browsers();
     registrar::check_hosts(&app.data_dir, &registrar::host_exe())
         .into_iter()
-        .filter(|b| b.installed || b.registered)
         .map(|b| BrowserRow {
             extension_seen: seen.iter().any(|s| s == b.id),
             b,
         })
+        .filter(|r| r.b.installed || r.extension_seen)
         .collect()
 }
 

@@ -75,7 +75,7 @@ async function desktop() {
   fs.mkdirSync(dir, { recursive: true });
   const ext = win ? ".exe" : "";
 
-  const yt = win ? "yt-dlp.exe" : mac ? "yt-dlp_macos" : arm ? "yt-dlp_linux_aarch64" : "yt-dlp_linux";
+  const yt = win ? (arm ? "yt-dlp_arm64.exe" : "yt-dlp.exe") : mac ? "yt-dlp_macos" : arm ? "yt-dlp_linux_aarch64" : "yt-dlp_linux";
   await tool(dir, `yt-dlp${ext}`, `${ytdlp}/${yt}`, `${ytdlp}/SHA2-256SUMS`, yt);
 
   const triple = `${arm ? "aarch64" : "x86_64"}-${win ? "pc-windows-msvc" : mac ? "apple-darwin" : "unknown-linux-gnu"}`;
@@ -87,8 +87,8 @@ async function desktop() {
     const { url } = await get(`https://ffmpeg.martin-riedl.de/redirect/latest/macos/${arm ? "arm64" : "amd64"}/release/ffmpeg.zip`);
     await tool(dir, "ffmpeg", url, `${url}.sha256`, "ffmpeg.zip");
   } else {
-    const builds = `${gh}/BtbN/FFmpeg-Builds/releases/download/latest`;
-    const name = win ? "ffmpeg-master-latest-win64-gpl.zip" : `ffmpeg-master-latest-linux${arm ? "arm" : ""}64-gpl.tar.xz`;
+    const builds = `${gh}/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest`;
+    const name = win ? `ffmpeg-master-latest-win${arm ? "arm" : ""}64-gpl.zip` : `ffmpeg-master-latest-linux${arm ? "arm" : ""}64-gpl.tar.xz`;
     await tool(dir, `ffmpeg${ext}`, `${builds}/${name}`, `${builds}/checksums.sha256`, name);
   }
 
@@ -98,7 +98,7 @@ async function desktop() {
       "These programs are included unchanged and run as separate programs.",
       "yt-dlp (Unlicense): https://github.com/yt-dlp/yt-dlp",
       "Deno (MIT): https://github.com/denoland/deno",
-      `FFmpeg (GPL v3): source at https://ffmpeg.org and the build's scripts at ${mac ? "https://ffmpeg.martin-riedl.de" : "https://github.com/BtbN/FFmpeg-Builds"}`,
+      `FFmpeg (GPL v3): source at https://ffmpeg.org and the build's scripts at ${mac ? "https://ffmpeg.martin-riedl.de" : "https://github.com/FFmpeg-Builds/FFmpeg-Builds"}`,
       "",
     ].join("\n"),
   );

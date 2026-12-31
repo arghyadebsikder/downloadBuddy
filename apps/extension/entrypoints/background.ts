@@ -11,10 +11,11 @@ import { collectHrefs } from "@/lib/hrefs";
 import { resetBrowserUi } from "@/lib/ui";
 import { adoptDefaults, getSettings, saveSettings, watchSettings } from "@/lib/settings";
 
-/** "chrome" | "edge" | "firefox" | "brave" as the app wants it. */
+/** "chrome" | "edge" | "firefox" | "brave" | "opera" as the app wants it. */
 function detectBrowser(): string {
   if (import.meta.env.FIREFOX) return "firefox";
   if (/EdgA?\//.test(navigator.userAgent)) return "edge"; // EdgA is Edge on Android
+  if (/OPR\//.test(navigator.userAgent)) return "opera";
   if ((navigator as any).brave) return "brave";
   return "chrome";
 }

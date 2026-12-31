@@ -90,6 +90,12 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; The entries that told browsers where the helper is.
+  DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.downloadbuddy.host"
+  DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.downloadbuddy.host"
+  DeleteRegKey HKCU "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.downloadbuddy.host"
+  DeleteRegKey HKCU "Software\Chromium\NativeMessagingHosts\com.downloadbuddy.host"
+  DeleteRegKey HKCU "Software\Mozilla\NativeMessagingHosts\com.downloadbuddy.host"
   Delete /REBOOTOK "$INSTDIR\*.exe.old*"
   Delete /REBOOTOK "$INSTDIR\tools\*.exe.old*"
   RMDir "$INSTDIR\tools"

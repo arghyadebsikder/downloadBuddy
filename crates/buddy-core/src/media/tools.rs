@@ -51,6 +51,7 @@ pub fn source(t: Tool) -> Option<Source> {
     match (t, os, arch) {
         (Tool::YtDlp, o, a) => {
             let file = match (o, a) {
+                ("windows", "aarch64") => "yt-dlp_arm64.exe",
                 ("windows", _) => "yt-dlp.exe",
                 ("macos", _) => "yt-dlp_macos",
                 ("linux", "aarch64") => "yt-dlp_linux_aarch64",
@@ -64,15 +65,21 @@ pub fn source(t: Tool) -> Option<Source> {
                 zip_entries: vec![],
             })
         }
-        (Tool::Ffmpeg, "windows", "x86_64") => Some(Source {
-            url: format!("{gh}/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"),
-            sums_url: format!("{gh}/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256"),
-            file: "ffmpeg-master-latest-win64-gpl.zip".into(),
-            zip_entries: vec![("/bin/ffmpeg.exe".into(), "ffmpeg.exe".into())],
-        }),
+        (Tool::Ffmpeg, "windows", a @ ("x86_64" | "aarch64")) => {
+            let builds = format!("{gh}/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest");
+            let bits = if a == "aarch64" { "arm64" } else { "64" };
+            let file = format!("ffmpeg-master-latest-win{bits}-gpl.zip");
+            Some(Source {
+                url: format!("{builds}/{file}"),
+                sums_url: format!("{builds}/checksums.sha256"),
+                file,
+                zip_entries: vec![("/bin/ffmpeg.exe".into(), "ffmpeg.exe".into())],
+            })
+        }
         (Tool::Deno, o, a) => {
             let file = match (o, a) {
                 ("windows", "x86_64") => "deno-x86_64-pc-windows-msvc.zip",
+                ("windows", "aarch64") => "deno-aarch64-pc-windows-msvc.zip",
                 ("macos", "aarch64") => "deno-aarch64-apple-darwin.zip",
                 ("macos", _) => "deno-x86_64-apple-darwin.zip",
                 ("linux", "aarch64") => "deno-aarch64-unknown-linux-gnu.zip",

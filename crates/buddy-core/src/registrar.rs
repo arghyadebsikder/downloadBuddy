@@ -14,7 +14,7 @@ pub struct BrowserStatus {
     pub name: &'static str,
     pub installed: bool,
     pub registered: bool,
-    /// Flatpak / Snap browsers can't start native hosts.
+    /// Flatpak / Snap browsers may not be able to start native hosts.
     pub sandboxed: bool,
 }
 
@@ -29,18 +29,28 @@ struct Browser {
     mac_dir: &'static str,
     mac_app: &'static str,
     linux_dir: &'static str,
+    /// Windows: where the program is when it has no "App Paths" entry, below %LOCALAPPDATA%.
+    win_local: &'static str,
+    /// Flatpak application id (Linux).
+    flatpak: &'static str,
 }
+
+// Brave, Vivaldi and Opera read Google Chrome's registry key on Windows.
+const CHROME_KEY: &str = r"Software\Google\Chrome\NativeMessagingHosts";
+const MOZILLA_KEY: &str = r"Software\Mozilla\NativeMessagingHosts";
 
 const BROWSERS: &[Browser] = &[
     Browser {
         id: "chrome",
         name: "Google Chrome",
         firefox: false,
-        win_key: r"Software\Google\Chrome\NativeMessagingHosts",
+        win_key: CHROME_KEY,
         win_exe: "chrome.exe",
         mac_dir: "Library/Application Support/Google/Chrome/NativeMessagingHosts",
         mac_app: "/Applications/Google Chrome.app",
         linux_dir: ".config/google-chrome/NativeMessagingHosts",
+        win_local: r"Google\Chrome\Application\chrome.exe",
+        flatpak: "com.google.Chrome",
     },
     Browser {
         id: "edge",
@@ -51,16 +61,44 @@ const BROWSERS: &[Browser] = &[
         mac_dir: "Library/Application Support/Microsoft Edge/NativeMessagingHosts",
         mac_app: "/Applications/Microsoft Edge.app",
         linux_dir: ".config/microsoft-edge/NativeMessagingHosts",
+        win_local: r"Microsoft\Edge\Application\msedge.exe",
+        flatpak: "com.microsoft.Edge",
     },
     Browser {
         id: "brave",
         name: "Brave",
         firefox: false,
-        win_key: r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
+        win_key: CHROME_KEY,
         win_exe: "brave.exe",
         mac_dir: "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
         mac_app: "/Applications/Brave Browser.app",
         linux_dir: ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+        win_local: r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        flatpak: "com.brave.Browser",
+    },
+    Browser {
+        id: "vivaldi",
+        name: "Vivaldi",
+        firefox: false,
+        win_key: CHROME_KEY,
+        win_exe: "vivaldi.exe",
+        mac_dir: "Library/Application Support/Vivaldi/NativeMessagingHosts",
+        mac_app: "/Applications/Vivaldi.app",
+        linux_dir: ".config/vivaldi/NativeMessagingHosts",
+        win_local: r"Vivaldi\Application\vivaldi.exe",
+        flatpak: "com.vivaldi.Vivaldi",
+    },
+    Browser {
+        id: "opera",
+        name: "Opera",
+        firefox: false,
+        win_key: CHROME_KEY,
+        win_exe: "opera.exe",
+        mac_dir: "Library/Application Support/com.operasoftware.Opera/NativeMessagingHosts",
+        mac_app: "/Applications/Opera.app",
+        linux_dir: ".config/opera/NativeMessagingHosts",
+        win_local: r"Programs\Opera\opera.exe",
+        flatpak: "com.opera.Opera",
     },
     Browser {
         id: "chromium",
@@ -71,16 +109,32 @@ const BROWSERS: &[Browser] = &[
         mac_dir: "Library/Application Support/Chromium/NativeMessagingHosts",
         mac_app: "/Applications/Chromium.app",
         linux_dir: ".config/chromium/NativeMessagingHosts",
+        win_local: r"Chromium\Application\chrome.exe",
+        flatpak: "org.chromium.Chromium",
     },
     Browser {
         id: "firefox",
         name: "Firefox",
         firefox: true,
-        win_key: r"Software\Mozilla\NativeMessagingHosts",
+        win_key: MOZILLA_KEY,
         win_exe: "firefox.exe",
         mac_dir: "Library/Application Support/Mozilla/NativeMessagingHosts",
         mac_app: "/Applications/Firefox.app",
         linux_dir: ".mozilla/native-messaging-hosts",
+        win_local: r"Mozilla Firefox\firefox.exe",
+        flatpak: "org.mozilla.firefox",
+    },
+    Browser {
+        id: "librewolf",
+        name: "LibreWolf",
+        firefox: true,
+        win_key: MOZILLA_KEY,
+        win_exe: "librewolf.exe",
+        mac_dir: "Library/Application Support/librewolf/NativeMessagingHosts",
+        mac_app: "/Applications/LibreWolf.app",
+        linux_dir: ".librewolf/native-messaging-hosts",
+        win_local: r"Programs\LibreWolf\librewolf.exe",
+        flatpak: "io.gitlab.librewolf-community",
     },
 ];
 
@@ -111,6 +165,7 @@ fn is_installed(b: &Browser) -> bool {
         [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
             .iter()
             .any(|h| RegKey::predef(*h).open_subkey(&sub).is_ok())
+            || dirs::data_local_dir().is_some_and(|d| d.join(b.win_local).is_file())
     }
     #[cfg(target_os = "macos")]
     {
@@ -126,14 +181,7 @@ fn is_sandboxed(b: &Browser) -> bool {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let home = dirs::home_dir().unwrap_or_default();
-        let flat = match b.id {
-            "chrome" => "com.google.Chrome",
-            "firefox" => "org.mozilla.firefox",
-            "brave" => "com.brave.Browser",
-            "edge" => "com.microsoft.Edge",
-            _ => "org.chromium.Chromium",
-        };
-        home.join(".var/app").join(flat).exists()
+        home.join(".var/app").join(b.flatpak).exists()
             || (b.id == "chromium" && Path::new("/snap/chromium").exists())
             || (b.id == "firefox" && Path::new("/snap/firefox").exists())
     }
@@ -168,6 +216,16 @@ fn manifest_path(data_dir: &Path, b: &Browser) -> PathBuf {
     }
 }
 
+/// Every place this browser may look: its own, and for Opera outside Windows also Chrome's,
+/// which some of its versions read instead.
+fn manifest_paths(data_dir: &Path, b: &Browser) -> Vec<PathBuf> {
+    let mut paths = vec![manifest_path(data_dir, b)];
+    if !cfg!(windows) && b.id == "opera" {
+        paths.push(manifest_path(data_dir, &BROWSERS[0]));
+    }
+    paths
+}
+
 fn status_of(data_dir: &Path, host: &Path, b: &Browser) -> BrowserStatus {
     let want = manifest(host, b.firefox);
     let file_ok = std::fs::read_to_string(manifest_path(data_dir, b)).is_ok_and(|s| s == want);
@@ -197,21 +255,33 @@ pub fn check_hosts(data_dir: &Path, host: &Path) -> Vec<BrowserStatus> {
         .collect()
 }
 
-/// Writes the host manifest for each installed browser (all of them when BUDDY_REGISTER_ALL is set).
+/// Writes the host manifest for each installed browser (all of them when BUDDY_REGISTER_ALL is
+/// set). On Windows the Chrome and Firefox keys are always written: other browsers built on the
+/// same engines read them, and not all of them can be detected.
 pub fn register_hosts(data_dir: &Path, host: &Path) -> Vec<BrowserStatus> {
     let all = std::env::var_os("BUDDY_REGISTER_ALL").is_some();
-    for b in BROWSERS.iter().filter(|b| all || is_installed(b)) {
-        let path = manifest_path(data_dir, b);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+    let shared = |b: &Browser| cfg!(windows) && matches!(b.id, "chrome" | "firefox");
+    for b in BROWSERS
+        .iter()
+        .filter(|b| all || shared(b) || is_installed(b))
+    {
+        let mut written = false;
+        for path in manifest_paths(data_dir, b) {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            match std::fs::write(&path, manifest(host, b.firefox)) {
+                Ok(()) => written = true,
+                Err(e) => tracing::warn!("couldn't write {}: {e}", path.display()),
+            }
         }
-        if let Err(e) = std::fs::write(&path, manifest(host, b.firefox)) {
-            tracing::warn!("couldn't write {}: {e}", path.display());
+        if !written {
             continue;
         }
         #[cfg(windows)]
         {
             use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+            let path = manifest_path(data_dir, b);
             match RegKey::predef(HKEY_CURRENT_USER)
                 .create_subkey(format!(r"{}\{HOST_NAME}", b.win_key))
             {
@@ -243,6 +313,16 @@ pub fn host_exe() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_browser_is_listed_once() {
+        let mut ids: Vec<_> = BROWSERS.iter().map(|b| b.id).collect();
+        assert_eq!(ids[0], "chrome", "Opera borrows the first entry's folder");
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), BROWSERS.len());
+        assert!(BROWSERS.iter().all(|b| b.id == crate::ipc::protocol::browser_id(b.id)));
+    }
 
     #[test]
     fn manifests_have_the_right_allow_lists() {

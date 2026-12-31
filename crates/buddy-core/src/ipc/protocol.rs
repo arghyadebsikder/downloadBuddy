@@ -88,6 +88,9 @@ pub fn browser_id(s: &str) -> &'static str {
         "firefox" => "firefox",
         "brave" => "brave",
         "chromium" => "chromium",
+        "vivaldi" => "vivaldi",
+        "opera" => "opera",
+        "librewolf" => "librewolf",
         _ => "other",
     }
 }
@@ -99,6 +102,9 @@ pub fn browser_label(id: &str) -> &'static str {
         "firefox" => "Firefox",
         "brave" => "Brave",
         "chromium" => "Chromium",
+        "vivaldi" => "Vivaldi",
+        "opera" => "Opera",
+        "librewolf" => "LibreWolf",
         _ => "your browser",
     }
 }
