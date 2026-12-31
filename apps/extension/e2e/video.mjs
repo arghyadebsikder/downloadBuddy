@@ -30,7 +30,7 @@ async function main() {
   });
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker", { timeout: 20000 }));
   const ui = await ctx.newPage();
-  await until(async () => { await ui.goto(`chrome-extension://${EXT_ID}/options.html`); await ui.waitForSelector('[data-testid="conn"]'); return (await ui.textContent('[data-testid="conn"]')) === "connected"; }, 30000, "connected");
+  await until(async () => { await ui.goto(`chrome-extension://${EXT_ID}/options.html`); await ui.waitForSelector('[data-testid="conn"]'); return (await ui.getAttribute('[data-testid="conn"]', "data-state")) === "connected"; }, 30000, "connected");
   check(true, "extension connected to the app");
   const cdp = await chromium.connectOverCDP("http://127.0.0.1:9224");
   const app = cdp.contexts()[0].pages()[0];

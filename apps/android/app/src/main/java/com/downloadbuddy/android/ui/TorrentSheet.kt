@@ -1,10 +1,10 @@
 package com.downloadbuddy.android.ui
 
 import android.os.StatFs
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,7 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.downloadbuddy.android.BuddyApp
 import com.downloadbuddy.android.LinkKind
 import com.downloadbuddy.android.R
@@ -22,6 +24,7 @@ import com.downloadbuddy.android.formatSize
 import com.downloadbuddy.android.linkKind
 import com.downloadbuddy.android.objects
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -94,7 +97,7 @@ private suspend fun info(app: BuddyApp, request: Request.Torrent): JSONObject {
 
 /** Pick which files of a torrent to download. */
 @Composable
-fun TorrentSheet(request: Request.Torrent, onClose: () -> Unit) {
+fun TorrentSheet(request: Request.Torrent, onClose: () -> Unit, onChange: (() -> Unit)? = null) {
     val app = rememberApp()
     val scope = rememberCoroutineScope()
     val gate = rememberStartGate()
@@ -128,15 +131,20 @@ fun TorrentSheet(request: Request.Torrent, onClose: () -> Unit) {
         val found = info!!
         busy = true
         error = null
+        val all = picked.size == files.size
+        val chosen = if (all) null else picked.sorted().map { it.toUInt() }
+        val paths = files.filter { it.getInt("index") in picked }.map { it.getString("path") }.toSet()
+        val folder = dest
+        val wifiOnly = wifi
+        // On the app's scope, as for a link: closing the sheet meanwhile must lose none of this.
+        val adding = app.scope.async(Dispatchers.Main) {
+            val id = app.io { it.addTorrent(found.toString(), chosen, null) }
+            if (!all) app.prefs.setPicked(id, paths)
+            started(app, listOf(id), folder, wifiOnly)
+        }
         scope.launch {
             try {
-                val all = picked.size == files.size
-                val chosen = if (all) null else picked.sorted().map { it.toUInt() }
-                val id = app.io { it.addTorrent(found.toString(), chosen, null) }
-                if (!all) {
-                    app.prefs.setPicked(id, files.filter { it.getInt("index") in picked }.map { it.getString("path") }.toSet())
-                }
-                started(app, listOf(id), dest, wifi)
+                adding.await()
                 onClose()
             } catch (e: FfiException.Failed) {
                 error = e.detail
@@ -147,26 +155,37 @@ fun TorrentSheet(request: Request.Torrent, onClose: () -> Unit) {
 
     SheetBody(
         stringResource(R.string.torrent_title),
-        buttons = {
-            TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) }
-            Button(
-                onClick = ::startTorrent,
-                enabled = info != null && picked.isNotEmpty() && !busy,
-                shape = MaterialTheme.shapes.small,
-            ) { Text(stringResource(R.string.start_torrent)) }
+        footer = {
+            error?.let { Note(it, palette.red) }
+            if (info != null) FolderRow(dest) { dest = it }
+            PrimaryButton(
+                stringResource(if (busy) R.string.adding else R.string.start_torrent),
+                ::startTorrent,
+                Modifier.fillMaxWidth(),
+                enabled = info != null && picked.isNotEmpty(),
+                big = true,
+                busy = busy,
+            )
         },
     ) {
         val found = info
         if (found == null) {
-            if (error == null) item { Busy(stringResource(R.string.torrent_loading)) }
+            if (error == null) block { Busy(stringResource(R.string.torrent_loading)) }
         } else {
-            item { Text(found.getString("name"), style = MaterialTheme.typography.titleSmall) }
-            item { Note(stringResource(R.string.torrent_selected, picked.size, files.size, formatSize(size))) }
-            item {
-                Note(
-                    stringResource(R.string.free_space, formatSize(free)),
-                    if (size > free) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            block {
+                Panel {
+                    Text(
+                        found.getString("name"),
+                        Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Note(stringResource(R.string.torrent_selected, picked.size, files.size, formatSize(size)))
+                    Note(
+                        stringResource(R.string.free_space, formatSize(free)),
+                        if (size > free) palette.red else palette.soft,
+                        Modifier.padding(bottom = 6.dp),
+                    )
+                }
             }
             item {
                 CheckRow(picked.size == files.size, stringResource(R.string.select_all), {
@@ -183,10 +202,8 @@ fun TorrentSheet(request: Request.Torrent, onClose: () -> Unit) {
                     trailing = formatSize(f.getLong("size")),
                 )
             }
-            item { FolderRow(dest) { dest = it } }
-            item { CheckRow(wifi, stringResource(R.string.wifi_only), { wifi = !wifi }) }
+            block { CheckRow(wifi, stringResource(R.string.wifi_only), { wifi = !wifi }, Modifier.padding(top = 8.dp)) }
         }
-        if (busy) item { Busy(stringResource(R.string.adding)) }
-        error?.let { item { Note(it, MaterialTheme.colorScheme.error) } }
+        if (onChange != null) block { TextLink(stringResource(R.string.change_link), onChange) }
     }
 }

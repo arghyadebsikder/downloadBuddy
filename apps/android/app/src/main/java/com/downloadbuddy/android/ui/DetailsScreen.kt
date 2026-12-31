@@ -4,38 +4,26 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.Uri
 import android.text.format.DateFormat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,9 +33,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,29 +46,34 @@ import com.downloadbuddy.android.R
 import com.downloadbuddy.android.Saved
 import com.downloadbuddy.android.formatSize
 import com.downloadbuddy.android.formatSpeed
+import com.downloadbuddy.android.hasTrack
+import com.downloadbuddy.android.moveTarget
 import com.downloadbuddy.android.objects
 import com.downloadbuddy.android.openIntent
 import com.downloadbuddy.android.percent
+import com.downloadbuddy.android.trackFraction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailsScreen(id: String, onBack: () -> Unit, onRefresh: (String) -> Unit) {
     val app = rememberApp()
     val items by app.repo.items.collectAsStateWithLifecycle()
     val loaded by app.repo.loaded.collectAsStateWithLifecycle()
+    val hidden by app.repo.hidden.collectAsStateWithLifecycle()
     val publishing by app.repo.publishing.collectAsStateWithLifecycle()
     val download = items.firstOrNull { it.id == id }
     var details by remember { mutableStateOf<JSONObject?>(null) }
     var deleting by remember { mutableStateOf(false) }
+    var deletingFiles by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val message: (String) -> Unit = { scope.launch { snackbar.showSnackbar(it) } }
     val actions = rememberActions({}, message)
+    val queue = items.filter { !it.done && it.id !in hidden }.map { it.id }
 
     // The log, checksums and addresses aren't part of the events.
     LaunchedEffect(id) {
@@ -92,43 +87,54 @@ fun DetailsScreen(id: String, onBack: () -> Unit, onRefresh: (String) -> Unit) {
     LaunchedEffect(Unit) { app.repo.notices.collect { snackbar.showSnackbar(it) } }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(download?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
-                    }
-                },
-            )
-        },
+        containerColor = palette.bg,
+        topBar = { ScreenBar("", onBack) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val d = download ?: return@Scaffold
         LazyColumn(
             Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item { Ring(d, publishing[d.id]) }
-            item { Buttons(d, actions, onRefresh = { onRefresh(d.id) }, onDelete = { deleting = true }) }
+            item {
+                Text(
+                    d.name,
+                    Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            item { Progress(d, publishing[d.id]) }
+            item {
+                Buttons(
+                    d,
+                    actions,
+                    canMoveUp = !d.done && moveTarget(queue, d.id, true) != null,
+                    canMoveDown = !d.done && moveTarget(queue, d.id, false) != null,
+                    onMove = { up -> app.move(d.id, up) },
+                    onRefresh = { onRefresh(d.id) },
+                    onRemove = { deletingFiles = false; deleting = true },
+                    onDelete = { deletingFiles = true; deleting = true },
+                )
+            }
             item { Facts(d) }
             item { LinkFact(d.url, message) }
             val more = details
             if (more != null) {
-                item { Checksums(more) }
+                if (!more.isNull("checksumExpected") || !more.isNull("checksumActual")) item { Checksums(more) }
                 val saved = app.prefs.saved(d.id)
                 if (saved.size > 1) {
-                    item { Header(stringResource(R.string.files)) }
+                    item { SectionHeading(stringResource(R.string.files), Modifier.padding(start = 16.dp)) }
                     items(saved.size) { SavedFile(saved[it], message) }
                 }
                 val log = more.getJSONArray("log").objects()
                 if (log.isNotEmpty()) {
-                    item { Header(stringResource(R.string.log)) }
+                    item { SectionHeading(stringResource(R.string.log), Modifier.padding(start = 16.dp, top = 8.dp)) }
                     items(log.size) { i ->
                         val line = log[i]
                         val time = DateFormat.getTimeFormat(app).format(Date(line.getLong("ts") * 1000))
-                        Note("$time  ${line.getString("message")}")
+                        Note("$time  ${line.getString("message")}", modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 }
             }
@@ -136,92 +142,97 @@ fun DetailsScreen(id: String, onBack: () -> Unit, onRefresh: (String) -> Unit) {
     }
 
     if (deleting) {
-        DeleteDialog(1, onDismiss = { deleting = false }) { files ->
+        DeleteDialog(1, onDismiss = { deleting = false }, deleteFiles = deletingFiles) { files ->
             app.repo.remove(listOf(id), files)
             onBack()
         }
     }
 }
 
+/** The row's progress bar again, large. Nothing to fill: just the words. */
 @Composable
-private fun Ring(d: Download, saving: Float?) {
-    val percent = if (d.done) 100 else percent(d.downloaded, d.size)
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(140.dp), Alignment.Center) {
-            val color = stateColor(d)
-            val track = MaterialTheme.colorScheme.outlineVariant
-            val fraction = saving ?: percent?.let { it / 100f }
-            if (fraction == null && d.running) {
-                CircularProgressIndicator(Modifier.fillMaxSize(), color = color, strokeWidth = 8.dp)
-            } else {
-                CircularProgressIndicator(
-                    progress = { fraction ?: 0f },
-                    Modifier.fillMaxSize(),
-                    color = color,
-                    strokeWidth = 8.dp,
-                    trackColor = track,
-                )
-            }
-            Text(percent?.let { "$it%" } ?: formatSize(d.downloaded), style = MaterialTheme.typography.titleLarge)
-        }
-        Text(
-            statusText(d, saving),
-            Modifier.padding(top = 8.dp),
-            color = stateColor(d),
-            textAlign = TextAlign.Center,
-        )
+private fun Progress(d: Download, saving: Float?) {
+    val context = LocalContext.current
+    val words = rowText(context, d, saving, false)
+    if (!d.hasTrack(saving)) {
+        Text(words, color = toneOf(d))
+        return
+    }
+    val fraction = d.trackFraction(saving)
+    val shown = if (saving != null) (saving * 100).toInt() else percent(d.downloaded, d.size)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.mist)
+            .progressFill(fraction, paused = d.state == "paused" && saving == null)
+            .then(if (fraction != null) Modifier.progressSemantics(fraction) else Modifier.progressSemantics())
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+    ) {
+        Text(shown?.let { "$it%" } ?: formatSize(d.downloaded), style = MaterialTheme.typography.displaySmall)
+        // The percentage is already there, large, and the sizes are listed below.
+        val rest = words.removePrefix("$shown%, ").substringBefore(", $shown% of ")
+        if (rest != "$shown%") Text(rest, Modifier.padding(top = 4.dp), color = toneOf(d))
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Buttons(d: Download, actions: Actions, onRefresh: () -> Unit, onDelete: () -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-    ) {
+private fun Buttons(
+    d: Download,
+    actions: Actions,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMove: (up: Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onRemove: () -> Unit,
+    onDelete: () -> Unit,
+) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val canRefresh = d.kind == "http" && d.state in listOf("linkExpired", "failed", "paused", "waiting")
+    // The one thing most likely wanted now.
+    val main: Pair<Int, () -> Unit>? = when {
+        d.done -> R.string.open to { actions.open(d) }
+        d.state == "linkExpired" -> R.string.refresh_link to onRefresh
+        d.state == "paused" -> R.string.resume to { actions.resume(d.id) }
+        d.state == "failed" -> R.string.retry to { actions.resume(d.id) }
+        d.state == "queued" -> R.string.start_now to { actions.startNow(d.id) }
+        d.state == "waiting" && !d.held -> R.string.retry_now to { actions.resume(d.id) }
+        d.live && d.running -> R.string.stop_recording to { actions.stopRecording(d.id) }
+        else -> R.string.pause to { actions.pause(d.id) }
+    }
+    main?.let { (label, run) -> PrimaryButton(stringResource(label), run, Modifier.fillMaxWidth()) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         @Composable
-        fun button(label: Int, run: () -> Unit) =
-            OutlinedButton(onClick = run, shape = MaterialTheme.shapes.small) { Text(stringResource(label)) }
-        if (d.done) {
-            Button(onClick = { actions.open(d) }, shape = MaterialTheme.shapes.small) {
-                Text(stringResource(R.string.open))
-            }
-            button(R.string.share) { actions.share(d) }
-        } else if (d.state == "paused" || d.state == "failed") {
-            button(R.string.resume) { actions.resume(d.id) }
-        } else if (d.state != "linkExpired") {
+        fun button(label: Int, run: () -> Unit) = QuietButton(stringResource(label), run)
+        if (d.done) button(R.string.share) { actions.share(d) }
+        // Pause stays at hand whenever it isn't the main button (waiting for Wi-Fi or power, it is).
+        if (!d.done && (d.state == "queued" || (d.state == "waiting" && !d.held) || (d.live && d.running))) {
             button(R.string.pause) { actions.pause(d.id) }
         }
-        if (d.live && d.running) button(R.string.stop_recording) { actions.stopRecording(d.id) }
         if (d.seeding != null) button(R.string.stop_seeding) { actions.stopSeeding(d.id) }
-        if (d.kind == "http" && d.state in listOf("linkExpired", "failed", "paused", "waiting")) {
-            button(R.string.refresh_link, onRefresh)
-        }
-        TextButton(onClick = onDelete) { Text(stringResource(R.string.remove), color = MaterialTheme.colorScheme.error) }
+        if (canRefresh && d.state != "linkExpired") button(R.string.refresh_link, onRefresh)
+        if (canMoveUp) button(R.string.move_up) { onMove(true) }
+        if (canMoveDown) button(R.string.move_down) { onMove(false) }
+    }
+    FlowRow {
+        TextLink(stringResource(R.string.remove), onRemove, color = palette.red)
+        if (d.done) TextLink(stringResource(R.string.delete_file), onDelete, color = palette.red)
     }
 }
 
 @Composable
-private fun Fact(label: String, value: String) = Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-    Text(
-        label,
-        Modifier.width(120.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    SelectionContainer(Modifier.weight(1f)) { Text(value, style = MaterialTheme.typography.bodySmall) }
+private fun Fact(label: String, value: String) = Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Note(label)
+    SelectionContainer { Text(value) }
 }
 
 @Composable
 private fun Facts(d: Download) {
     val app = rememberApp()
-    Column {
+    val unknown = stringResource(R.string.unknown)
+    Panel {
         d.errorMessage?.let { Fact(stringResource(R.string.problem), it) }
+        val size = d.size?.let { formatSize(it) } ?: unknown
         Fact(
             stringResource(R.string.size),
-            if (d.done) d.size?.let { formatSize(it) } ?: "—"
-            else "${formatSize(d.downloaded)} / ${d.size?.let { formatSize(it) } ?: "—"}",
+            if (d.done) size else stringResource(R.string.size_of, formatSize(d.downloaded), size),
         )
         if (d.running) {
             Fact(stringResource(R.string.speed), formatSpeed(d.speed))
@@ -236,7 +247,10 @@ private fun Facts(d: Download) {
             peers?.let { Fact(stringResource(R.string.peers), it) }
             d.seeding?.let {
                 Fact(stringResource(R.string.ratio), String.format(Locale.US, "%.2f", it.ratio))
-                Fact(stringResource(R.string.uploaded), "${formatSize(it.uploaded)} · ${formatSpeed(it.upSpeed)}")
+                Fact(
+                    stringResource(R.string.uploaded),
+                    stringResource(R.string.uploaded_value, formatSize(it.uploaded), formatSpeed(it.upSpeed)),
+                )
             }
         }
         val folder = app.prefs.saved(d.id).isNotEmpty() || d.location != null
@@ -254,15 +268,17 @@ private fun Facts(d: Download) {
 private fun LinkFact(url: String, message: (String) -> Unit) {
     val context = LocalContext.current
     val copied = stringResource(R.string.copied)
-    Column {
-        Header(stringResource(R.string.link))
-        SelectionContainer {
-            Text(url, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        }
-        TextButton(onClick = {
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", url))
-            message(copied)
-        }) { Text(stringResource(R.string.copy_link)) }
+    Panel {
+        Note(stringResource(R.string.link), modifier = Modifier.padding(top = 6.dp))
+        SelectionContainer { Text(url, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+        QuietButton(
+            stringResource(R.string.copy_link),
+            {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", url))
+                message(copied)
+            },
+            Modifier.padding(vertical = 8.dp),
+        )
     }
 }
 
@@ -270,29 +286,26 @@ private fun LinkFact(url: String, message: (String) -> Unit) {
 private fun Checksums(details: JSONObject) {
     val expected = if (details.isNull("checksumExpected")) null else details.getString("checksumExpected")
     val actual = if (details.isNull("checksumActual")) null else details.getString("checksumActual")
-    Column {
+    Panel {
         expected?.let { Fact(stringResource(R.string.checksum_expected), it) }
         actual?.let { Fact(stringResource(R.string.checksum_actual), it) }
         if (expected != null && expected.equals(actual, ignoreCase = true)) {
-            Note(stringResource(R.string.checksum_match), LocalStatus.current.done)
+            Note(stringResource(R.string.checksum_match), palette.blue, Modifier.padding(bottom = 8.dp))
         }
     }
-}
-
-@Composable
-private fun Header(text: String) = Column {
-    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-    Text(text, style = MaterialTheme.typography.titleSmall)
 }
 
 @Composable
 private fun SavedFile(file: Saved, message: (String) -> Unit) {
     val context = LocalContext.current
     val cant = stringResource(R.string.cant_open)
+    val shape = RoundedCornerShape(12.dp)
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable {
-            if (!context.tryStart(openIntent(context, Uri.parse(file.uri), file.name))) message(cant)
-        },
+        Modifier.fillMaxWidth().clip(shape).focusRing(shape)
+            .clickable {
+                if (!context.tryStart(openIntent(context, Uri.parse(file.uri), file.name))) message(cant)
+            }
+            .heightIn(min = 48.dp).padding(horizontal = 16.dp),
         Alignment.CenterStart,
-    ) { Text(file.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    ) { Text(file.name, color = palette.blue) }
 }

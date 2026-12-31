@@ -1,3 +1,5 @@
+import type { Quality } from "./pick";
+
 export const NATIVE_HOST = "com.downloadbuddy.host";
 export const PROTOCOL = 1;
 /** The `wxt build -b mobile` target (Chromium browsers on Android): HTTP bridge instead of native messaging. */
@@ -106,9 +108,30 @@ export interface DialogData {
   url: string;
   state: "checking" | "ready" | "error";
   message?: string;
-  file?: { fileName: string; size: number | null; resumable: boolean; folder: string; mime?: string | null };
-  video?: { title: string; thumbnail?: string | null; live: boolean; qualities: { preset: string; height: number | null; size: number | null }[]; pick: string };
+  file?: { fileName: string; size: number | null; resumable: boolean; folder: string; mime?: string | null; /** A file with this name is already in the folder. */ exists?: boolean; /** The same link is already being downloaded. */ inList?: boolean };
+  video?: {
+    title: string;
+    uploader?: string | null;
+    thumbnail?: string | null;
+    live: boolean;
+    qualities: Quality[];
+    pick: string;
+    /** Only the quick preview has answered: the usual choices are listed and their sizes are still to come. */
+    pending?: boolean;
+    /** The full lookup failed after the usual choices were listed: why. Download still works. */
+    failed?: string;
+  };
   recommended: number;
+}
+
+/** The popup's card for a tab whose address is one video's own page. */
+export interface PageVideo {
+  url: string;
+  /** What the site calls it, or null if it didn't say. */
+  title: string | null;
+  thumbnail?: string | null;
+  qualities: Quality[];
+  pick: string;
 }
 
 export interface DialogDecision {
@@ -117,6 +140,10 @@ export interface DialogDecision {
   preset?: string;
   /** "Don't show this window again": start downloads at once from now on. */
   autoNext?: boolean;
+  /** The name is taken: replace the old file (otherwise the new one gets another name). */
+  replace?: boolean;
+  /** The folder picked in the window, if it was changed. */
+  dir?: string;
 }
 
 export interface PopupState {

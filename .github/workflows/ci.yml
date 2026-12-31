@@ -1,5 +1,9 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
 jobs:
   test:
     strategy:
@@ -9,12 +13,12 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "clippy, rustfmt" }
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with: { version: 10 }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm, cache-dependency-path: apps/desktop/pnpm-lock.yaml }
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
@@ -32,3 +36,93 @@ jobs:
         working-directory: apps/desktop
       - run: pnpm tauri build --debug --no-bundle
         working-directory: apps/desktop
+
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: apps/extension }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 10 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: apps/extension/pnpm-lock.yaml }
+      - run: pnpm install
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build && pnpm build:firefox && pnpm build:mobile
+      - name: Mozilla's checks
+        run: pnpm dlx web-ext@10 lint --source-dir .output/firefox-mv3
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The Java that current Android Studio ships with.
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: cargo install cargo-ndk --locked
+      - name: Build the engine
+        run: bash apps/android/rust.sh
+      - name: Build, test and check the app
+        working-directory: apps/android
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug 2>&1 | tee gradle.log && exit 0
+          report=$(grep -E -A6 "^e: |What went wrong|Error:|FAILED" gradle.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error::$report"
+          exit 1
+
+  # The real extension in a real browser, talking to the real app. These rewrite the browsers'
+  # helper registration, so they are kept to throw-away machines like this one.
+  browsers:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v6
+        with: { version: 10 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Build the app and the extensions
+        shell: bash
+        run: |
+          (cd apps/desktop && pnpm install)
+          sh scripts/build-release.sh
+          cd apps/extension
+          pnpm install
+          pnpm build
+          pnpm build:firefox
+          pnpm exec playwright-core install chromium
+      # The tests drive the app's window through WebView2's debugging port. GitHub runs jobs as
+      # an administrator, and WebView2 then only takes that switch from a machine-wide policy.
+      - name: Open the app's debugging port for Chromium
+        run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v download-buddy.exe /t REG_SZ /d "--remote-debugging-port=9223" /f
+        shell: pwsh
+      - name: Chromium
+        shell: bash
+        working-directory: apps/extension
+        run: |
+          set -o pipefail
+          node e2e/chromium.mjs 2>&1 | tee e2e.log && exit 0
+          echo "::error::$(grep -E -A3 '^(PASS|FAIL)' e2e.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
+      # The tests drive the app's window through WebView2's debugging port. GitHub runs jobs as
+      # an administrator, and WebView2 then only takes that switch from a machine-wide policy.
+      - name: Open the app's debugging port for Firefox
+        if: success() || failure()
+        run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v download-buddy.exe /t REG_SZ /d "--remote-debugging-port=9224" /f
+        shell: pwsh
+      - name: Firefox
+        if: success() || failure()
+        shell: bash
+        working-directory: apps/extension
+        run: |
+          set -o pipefail
+          node e2e/firefox.mjs 2>&1 | tee e2e-firefox.log && exit 0
+          echo "::error::$(grep -E -A3 '^(PASS|FAIL)' e2e-firefox.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1

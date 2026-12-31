@@ -10,10 +10,11 @@ interface Pending {
   data: DialogData;
   resolve(d: DialogDecision): void;
   windowId?: number;
+  pick?: () => Promise<void>;
 }
 
 const pending = new Map<string, Pending>();
-const SIZE = { file: { width: 560, height: 430 }, video: { width: 560, height: 500 } };
+const SIZE = { file: { width: 500, height: 620 }, video: { width: 500, height: 700 } };
 
 /** Mobile browsers have no popup windows; the download just starts. */
 export const canShowDialog = () => !MOBILE && typeof browser.windows?.create === "function";
@@ -23,6 +24,8 @@ export interface DialogHandle {
   /** What the person decided (Cancel when the window is closed). */
   decision: Promise<DialogDecision>;
   set(patch: Partial<DialogData>): void;
+  /** What "Change…" next to the folder does (the window can't open a folder picker itself). */
+  onPick(fn: () => Promise<void>): void;
   /** Decide for the person (the check showed the app can't take it) and close the window. */
   finish(d: DialogDecision): void;
 }
@@ -55,7 +58,7 @@ export function openDialog(initial: Omit<DialogData, "id">): DialogHandle {
       end(id, { action: "browser" }); // no window: the browser keeps the download
     }
   })();
-  return { id, decision, set: (patch) => void Object.assign(p.data, patch), finish: (d) => end(id, d) };
+  return { id, decision, set: (patch) => void Object.assign(p.data, patch), onPick: (fn) => void (p.pick = fn), finish: (d) => end(id, d) };
 }
 
 function end(id: string, d: DialogDecision) {
@@ -68,6 +71,7 @@ function end(id: string, d: DialogDecision) {
 
 export const dialogData = (id: string) => pending.get(id)?.data ?? null;
 export const decide = (id: string, d: DialogDecision) => end(id, d);
+export const pickFolder = (id: string) => pending.get(id)?.pick?.() ?? Promise.resolve();
 
 /** Closing the window with the X is Cancel. */
 export function watchDialogs() {

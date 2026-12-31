@@ -2,9 +2,12 @@
 pub mod cookiefile;
 pub mod ffmpeg;
 pub mod presets;
+pub mod preview;
 pub mod proc;
 pub mod resolver;
+pub mod sites;
 pub mod tools;
+pub mod warm;
 pub mod ytdlp;
 
 /// How a yt-dlp run ended.

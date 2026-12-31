@@ -50,16 +50,13 @@ Copy-Item target\release\buddy-cli.exe release -Force
 Copy-Item "apps\extension\.output\*-$version-chrome.zip", "apps\extension\.output\*-$version-firefox.zip" release -Force
 
 if (-not $SkipAndroid) {
-    # In PowerShell, "bash" is usually the Linux subsystem's. The script needs the one from Git.
-    $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) "bin\bash.exe"
-    if (-not (Test-Path $bash)) { throw "Git Bash was not found at $bash" }
     if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA "Android\Sdk" }
     # Java can't open its local sockets when the temp folder's path has spaces.
     if ($env:USERPROFILE.Contains(" ") -and -not $env:JAVA_TOOL_OPTIONS) {
         $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=C:/Users/Public"
     }
 
-    Run "Android engine libraries" { & $bash apps/android/rust.sh }
+    Run "Android engine libraries" { powershell -ExecutionPolicy Bypass -File scripts\build-android-engine.ps1 }
     Push-Location apps\android
     Run "Android unit tests"       { .\gradlew.bat testDebugUnitTest }
     Run "Android release APK"      { .\gradlew.bat assembleRelease }

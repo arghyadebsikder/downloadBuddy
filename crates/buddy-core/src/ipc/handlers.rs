@@ -17,6 +17,12 @@ pub trait Hooks: Send + Sync {
     fn captured(&self, id: DownloadId, file_name: &str, browser: &str, refreshed: bool);
     /// "Download this video": `url` is the page or the stream link, `file_name` the page title.
     fn open_media(&self, _req: RequestContext) {}
+    /// The person ticked "don't ask again" in the browser's window: the app's setting follows.
+    fn set_ask_before_download(&self, _on: bool) {}
+    /// Shows the system's folder picker (the browser's window has none). Blocks until it closes.
+    fn pick_folder(&self, _start: Option<String>) -> Option<String> {
+        None
+    }
 }
 
 pub struct Ctx {
@@ -72,6 +78,13 @@ fn validate_fields(c: &mut RequestContext) -> Result<(), String> {
         .is_some_and(|r| http::check_url(r).is_err())
     {
         c.referrer = None; // a referrer that isn't http(s) is just dropped
+    }
+    // Only a full path, as the folder picker gives it, is taken as a folder.
+    if c.dir
+        .as_deref()
+        .is_some_and(|d| long(d, 1024) || !std::path::Path::new(d).is_absolute())
+    {
+        c.dir = None;
     }
     if long(&c.user_agent, 1024)
         || c.file_name.as_deref().is_some_and(|n| long(n, 512))
@@ -135,6 +148,25 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                 &id,
                 json!({ "appVersion": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL, "defaults": ext_defaults(&c) }),
             )
+        }
+        // Settings the browser window can change: only "don't ask again" for now.
+        "pick_folder" => {
+            let start = payload
+                .get("start")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let hooks = ctx.hooks.clone();
+            let picked = tokio::task::spawn_blocking(move || hooks.pick_folder(start))
+                .await
+                .ok()
+                .flatten();
+            ok(&id, json!({ "folder": picked }))
+        }
+        "set_pref" => {
+            if let Some(on) = payload.get("askBeforeDownload").and_then(Value::as_bool) {
+                ctx.hooks.set_ask_before_download(on);
+            }
+            ok(&id, json!({}))
         }
         "capture" => {
             let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
@@ -234,6 +266,27 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                 Err(_) => err(&id, "E_NET_TIMEOUT", "Checking the page took too long."),
             }
         }
+        // Title and picture while `media_check` is still working. A page that can't be read is
+        // not an error: the window just shows less.
+        "media_preview" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed video request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            let h = headers_of(
+                rc.cookies.as_deref(),
+                rc.referrer.as_deref(),
+                &rc.user_agent,
+            );
+            let p = ctx.engine.preview(&rc.url, &h).await.unwrap_or_default();
+            ok(
+                &id,
+                json!({ "title": p.title, "uploader": p.uploader, "thumbnail": p.thumbnail,
+                        "class": crate::media::sites::classify(&rc.url) }),
+            )
+        }
         // What the browser's own dialog shows before the person decides: name, size, folder.
         "probe" => {
             let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
@@ -251,6 +304,11 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                 let c = ctx.cfg.lock().unwrap();
                 (c.download_dir.clone(), c.category_folders)
             };
+            // A folder picked by hand is used as it is, with no sorting into type folders.
+            let (dir, sorted) = match rc.dir.as_deref().filter(|d| !d.trim().is_empty()) {
+                Some(d) => (std::path::PathBuf::from(d), false),
+                None => (dir, sorted),
+            };
             match ctx.engine.probe_within(&rc.url, &h, &dir, 8).await {
                 Ok(p) => {
                     let name = rc
@@ -263,6 +321,10 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                     } else {
                         dir
                     };
+                    let exists = folder.join(crate::http::naming::sanitize(&name)).is_file();
+                    let in_list = ctx.engine.list().await.iter().any(|v| {
+                        v.url == rc.url && !matches!(v.state, State::Failed | State::Completed)
+                    });
                     let torrent = name.to_ascii_lowercase().ends_with(".torrent")
                         || p.mime
                             .as_deref()
@@ -270,7 +332,8 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                     ok(
                         &id,
                         json!({ "fileName": name, "size": p.size, "resumable": p.ranges,
-                                "mime": p.mime, "folder": folder.to_string_lossy(), "torrent": torrent }),
+                                "mime": p.mime, "folder": folder.to_string_lossy(), "torrent": torrent,
+                                "exists": exists, "inList": in_list }),
                     )
                 }
                 Err(e) => err(&id, &e.code(), &e.message()),
@@ -378,6 +441,12 @@ pub fn add_request(c: &RequestContext) -> AddRequest {
         headers: headers_of(c.cookies.as_deref(), c.referrer.as_deref(), &c.user_agent),
         source: Some(c.browser.clone()),
         start: c.start.unwrap_or(true),
+        replace_existing: c.replace_existing,
+        dir: c
+            .dir
+            .clone()
+            .filter(|d| !d.trim().is_empty())
+            .map(Into::into),
         ..Default::default()
     }
 }

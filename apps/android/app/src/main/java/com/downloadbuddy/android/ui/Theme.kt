@@ -1,5 +1,6 @@
 package com.downloadbuddy.android.ui
 
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -9,90 +10,130 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.downloadbuddy.android.R
 
-/** State colours, the same as the desktop's tokens.css. */
-data class Status(
-    val active: Color,
-    val done: Color,
-    val wait: Color,
-    val waitBar: Color,
-    val error: Color,
-    val process: Color,
-    val idle: Color,
+/** The design's colours, the same as the desktop's. Amber = needs you, red = failed; nothing is green. */
+@Immutable
+data class Palette(
+    val bg: Color,
+    /** Panels, row tracks, inputs. */
+    val mist: Color,
+    val line: Color,
+    val ink: Color,
+    /** Secondary text and icons. */
+    val soft: Color,
+    val blue: Color,
+    val onBlue: Color,
+    /** Progress and what is selected. */
+    val fill: Color,
+    val amber: Color,
+    val amberBg: Color,
+    val red: Color,
+    val scrim: Color,
 )
 
-val LocalStatus = staticCompositionLocalOf { lightStatus }
-
-private val lightStatus = Status(
-    Color(0xFF2563EB), Color(0xFF16A34A), Color(0xFFB45309), Color(0xFFD97706),
-    Color(0xFFDC2626), Color(0xFF7C3AED), Color(0xFF64748B),
+private val lightPalette = Palette(
+    bg = Color(0xFFFFFFFF), mist = Color(0xFFF3F7FF), line = Color(0xFFDBE5F7), ink = Color(0xFF0B1B3A),
+    soft = Color(0xFF50628A), blue = Color(0xFF1557FF), onBlue = Color(0xFFFFFFFF), fill = Color(0xFFE1ECFF),
+    amber = Color(0xFF9A5B00), amberBg = Color(0xFFFFF3DC), red = Color(0xFFC32330), scrim = Color(0x610B1B3A),
 )
-private val darkStatus = Status(
-    Color(0xFF60A5FA), Color(0xFF4ADE80), Color(0xFFFBBF24), Color(0xFFFBBF24),
-    Color(0xFFF87171), Color(0xFFA78BFA), Color(0xFF94A3B8),
+private val darkPalette = Palette(
+    bg = Color(0xFF0A1326), mist = Color(0xFF111D37), line = Color(0xFF20304F), ink = Color(0xFFEAF0FF),
+    soft = Color(0xFF9AACD1), blue = Color(0xFF6E9DFF), onBlue = Color(0xFF07122B), fill = Color(0xFF182C57),
+    amber = Color(0xFFFFC766), amberBg = Color(0xFF33270F), red = Color(0xFFFF8A92), scrim = Color(0x80000000),
 )
 
-private fun scheme(dark: Boolean) = run {
-    val accent = Color(if (dark) 0xFF60A5FA else 0xFF2563EB)
-    val onAccent = Color(if (dark) 0xFF0B1020 else 0xFFFFFFFF)
-    val bg = Color(if (dark) 0xFF0B1020 else 0xFFFFFFFF)
-    val surface = Color(if (dark) 0xFF131A2E else 0xFFF8FAFC)
-    val high = Color(if (dark) 0xFF1B2340 else 0xFFF1F5F9)
-    val text = Color(if (dark) 0xFFE2E8F0 else 0xFF0F172A)
-    val muted = Color(if (dark) 0xFF94A3B8 else 0xFF64748B)
-    val border = Color(if (dark) 0xFF24304A else 0xFFE2E8F0)
-    val tint = Color(if (dark) 0xFF1E3A8A else 0xFFDBEAFE)
-    val onTint = Color(if (dark) 0xFFDBEAFE else 0xFF1E3A8A)
-    val error = if (dark) darkStatus.error else lightStatus.error
-    // Every container is set, or Material's default purple shows through in sheets and chips.
+private val LocalPalette = staticCompositionLocalOf { lightPalette }
+
+val palette: Palette
+    @Composable @ReadOnlyComposable
+    get() = LocalPalette.current
+
+private fun scheme(dark: Boolean, c: Palette) = run {
+    val other = if (dark) lightPalette else darkPalette
+    // Every slot is set, or Material's default purple shows through in menus, dialogs and chips.
     (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = accent, onPrimary = onAccent, primaryContainer = tint, onPrimaryContainer = onTint,
-        secondary = accent, onSecondary = onAccent, secondaryContainer = tint, onSecondaryContainer = onTint,
-        tertiary = accent, onTertiary = onAccent, tertiaryContainer = tint, onTertiaryContainer = onTint,
-        background = bg, onBackground = text, surface = surface, onSurface = text,
-        surfaceVariant = high, onSurfaceVariant = muted, surfaceTint = accent,
-        surfaceContainerLowest = bg, surfaceContainerLow = surface, surfaceContainer = surface,
-        surfaceContainerHigh = high, surfaceContainerHighest = high,
-        inverseSurface = text, inverseOnSurface = bg, inversePrimary = tint,
-        outline = muted, outlineVariant = border, error = error, onError = bg,
+        primary = c.blue, onPrimary = c.onBlue, primaryContainer = c.fill, onPrimaryContainer = c.ink,
+        secondary = c.blue, onSecondary = c.onBlue, secondaryContainer = c.fill, onSecondaryContainer = c.ink,
+        tertiary = c.blue, onTertiary = c.onBlue, tertiaryContainer = c.fill, onTertiaryContainer = c.ink,
+        background = c.bg, onBackground = c.ink, surface = c.bg, onSurface = c.ink,
+        surfaceVariant = c.mist, onSurfaceVariant = c.soft, surfaceTint = c.bg,
+        surfaceBright = c.bg, surfaceDim = c.mist,
+        surfaceContainerLowest = c.bg, surfaceContainerLow = c.bg, surfaceContainer = if (dark) c.mist else c.bg,
+        surfaceContainerHigh = if (dark) c.mist else c.bg, surfaceContainerHighest = c.mist,
+        // Snack bars are the other theme's colours, so their button is the other theme's blue.
+        inverseSurface = c.ink, inverseOnSurface = c.bg, inversePrimary = other.blue,
+        outline = c.soft, outlineVariant = c.line, error = c.red, onError = c.bg,
+        errorContainer = c.amberBg, onErrorContainer = c.red, scrim = c.scrim,
     )
 }
 
-private fun style(size: Float, weight: FontWeight = FontWeight.Normal) =
-    TextStyle(fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.4f).sp, fontFeatureSettings = "tnum")
+private val figtree = FontFamily(
+    Font(R.font.figtree_regular, FontWeight.Normal),
+    Font(R.font.figtree_medium, FontWeight.Medium),
+    Font(R.font.figtree_semibold, FontWeight.SemiBold),
+    Font(R.font.figtree_bold, FontWeight.Bold),
+)
+
+private fun style(size: Int, weight: FontWeight = FontWeight.Normal, line: Float = 1.4f) = TextStyle(
+    fontFamily = figtree,
+    fontSize = size.sp,
+    fontWeight = weight,
+    lineHeight = (size * line).sp,
+    fontFeatureSettings = "tnum",
+)
 
 private val type = Typography(
-    headlineSmall = style(18f, FontWeight.SemiBold),
-    titleLarge = style(18f, FontWeight.SemiBold),
-    titleMedium = style(15f, FontWeight.SemiBold),
-    titleSmall = style(14f, FontWeight.SemiBold),
-    bodyLarge = style(15f),
-    bodyMedium = style(15f),
-    bodySmall = style(13f),
-    labelLarge = style(14f, FontWeight.Medium),
-    labelMedium = style(12f, FontWeight.Medium),
-    labelSmall = style(11.5f, FontWeight.Medium),
+    // The total speed at the top of the downloads screen.
+    displaySmall = style(34, FontWeight.Bold, 1.1f),
+    headlineMedium = style(34, FontWeight.Bold, 1.1f),
+    headlineSmall = style(20, FontWeight.Bold, 1.25f),
+    // A screen's or window's title.
+    titleLarge = style(18, FontWeight.Bold, 1.3f),
+    titleMedium = style(15, FontWeight.SemiBold),
+    // A section heading.
+    titleSmall = style(13, FontWeight.SemiBold),
+    bodyLarge = style(14),
+    bodyMedium = style(14),
+    bodySmall = style(13),
+    labelLarge = style(14, FontWeight.SemiBold),
+    labelMedium = style(12, FontWeight.Medium),
+    labelSmall = style(12, FontWeight.Medium),
 )
+
+/** Android's "Remove animations": nothing should keep moving then. */
+@Composable
+fun reducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+}
 
 @Composable
 fun BuddyTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    CompositionLocalProvider(LocalStatus provides if (dark) darkStatus else lightStatus) {
+    val colors = if (dark) darkPalette else lightPalette
+    CompositionLocalProvider(LocalPalette provides colors) {
         MaterialTheme(
-            colorScheme = scheme(dark),
+            colorScheme = scheme(dark, colors),
             typography = type,
             shapes = Shapes(
-                extraSmall = RoundedCornerShape(6.dp),
-                small = RoundedCornerShape(6.dp),
-                medium = RoundedCornerShape(10.dp),
-                large = RoundedCornerShape(10.dp),
-                extraLarge = RoundedCornerShape(10.dp),
+                extraSmall = RoundedCornerShape(10.dp),
+                small = RoundedCornerShape(10.dp),
+                medium = RoundedCornerShape(12.dp),
+                large = RoundedCornerShape(16.dp),
+                extraLarge = RoundedCornerShape(28.dp),
             ),
             content = content,
         )

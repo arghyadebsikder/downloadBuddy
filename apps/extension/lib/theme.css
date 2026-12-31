@@ -1,0 +1,66 @@
+/* The look every page of the extension shares: the app's blue theme, light or dark with the system. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --mist: #f3f7ff;
+  --line: #dbe5f7;
+  --ink: #0b1b3a;
+  --soft: #50628a;
+  --blue: #1557ff;
+  --on-blue: #ffffff;
+  --fill: #e1ecff;
+  --amber: #9a5b00;
+  --amber-bg: #fff3dc;
+  --red: #c32330;
+  font: 14px/1.4 "Figtree Variable", "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a1326;
+    --mist: #111d37;
+    --line: #20304f;
+    --ink: #eaf0ff;
+    --soft: #9aacd1;
+    --blue: #6e9dff;
+    --on-blue: #07122b;
+    --fill: #182c57;
+    --amber: #ffc766;
+    --amber-bg: #33270f;
+    --red: #ff8a92;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+h1, h2, p { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--blue); }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.muted { color: var(--soft); }
+.small { font-size: 13px; }
+
+/* Buttons are outlined; a view has at most one filled one. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--ink); font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.btn:hover:not(:disabled) { background: var(--mist); }
+.btn.primary { border-color: var(--blue); background: var(--blue); color: var(--on-blue); }
+.btn.primary:hover:not(:disabled) { background: var(--blue); filter: brightness(1.08); }
+.btn.plain { border-color: transparent; padding: 0 12px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.link { min-height: 32px; padding: 0; border: 0; background: none; color: var(--blue); font-weight: 600; text-decoration: none; cursor: pointer; }
+.link:disabled { opacity: .5; cursor: default; }
+
+input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); }
+input[type="radio"] { margin: 0; flex: none; accent-color: var(--blue); }
+input[type="text"], input[type="number"], input[type="search"], textarea { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 12px; }
+input:disabled { opacity: .6; }
+
+.icon { display: block; flex: none; }
+.logo { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--blue); color: var(--on-blue); }
+/* A video's picture, or a plain placeholder until (or unless) it loads. */
+.thumb { position: relative; display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 10px; background: var(--fill); color: var(--blue); }
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

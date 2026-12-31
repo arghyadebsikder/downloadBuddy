@@ -7,7 +7,11 @@ use buddy_core::media::presets::Preset;
 use buddy_core::media::resolver::{media_request, Resolution};
 use buddy_core::media::ytdlp::{MediaInfo, MediaSpec};
 use buddy_core::*;
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 fn url() -> String {
     std::env::var("BUDDY_YOUTUBE_URL")
@@ -97,6 +101,42 @@ async fn a_youtube_link_offers_resolutions_and_audio() {
         .iter()
         .filter(|x| x.height.is_some())
         .all(|x| x.size.is_some()));
+}
+
+/// What a yt-dlp started ahead saves, and how soon the preview is there. Prints the times.
+#[tokio::test]
+#[ignore = "needs the internet, yt-dlp, FFmpeg and Deno"]
+async fn a_yt_dlp_started_ahead_answers_sooner() {
+    let (dir, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for _ in 0..3 {
+        for ahead in [false, true] {
+            // A new engine each time: it remembers no earlier answer.
+            let (h, _rx) = engine(dir.path(), data.path());
+            if ahead {
+                h.warm_media();
+                tokio::time::sleep(Duration::from_secs(4)).await;
+            }
+            let start = Instant::now();
+            let p = h.preview(&url(), &[]).await.expect("preview");
+            let previewed = start.elapsed();
+            assert!(p.title.is_some() && p.thumbnail.is_some(), "{p:?}");
+            let start = Instant::now();
+            let m = resolve(&h).await;
+            println!(
+                "{}: lookup {:.2} s, preview {:.2} s ({} choices, {:?})",
+                if ahead {
+                    "started ahead"
+                } else {
+                    "from nothing "
+                },
+                start.elapsed().as_secs_f64(),
+                previewed.as_secs_f64(),
+                m.qualities.len(),
+                p.title
+            );
+            h.shutdown().await;
+        }
+    }
 }
 
 #[tokio::test]

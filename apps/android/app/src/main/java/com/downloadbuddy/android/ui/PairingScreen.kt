@@ -9,22 +9,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,8 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -52,7 +42,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The code a browser extension on this phone needs, and the browsers that already have access. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PairingScreen(onBack: () -> Unit) {
     val app = rememberApp()
@@ -100,53 +89,51 @@ fun PairingScreen(onBack: () -> Unit) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.pairing)) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    Scaffold(containerColor = palette.bg, topBar = { ScreenBar(stringResource(R.string.pairing), onBack) }) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 12.dp, end = 12.dp, bottom = 32.dp),
         ) {
             val problem = failed
-            if (problem != null) Note(problem, MaterialTheme.colorScheme.error)
-            else Text(stringResource(R.string.pairing_intro))
-            code?.let {
-                if (left > 0) {
-                    Text(
-                        formatCode(it.getString("code")),
-                        style = TextStyle(fontSize = 40.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+            Panel {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (problem != null) Text(problem, color = palette.red)
+                    else Text(stringResource(R.string.pairing_intro), textAlign = TextAlign.Center)
+                    code?.let {
+                        if (left > 0) {
+                            Text(
+                                formatCode(it.getString("code")),
+                                style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, letterSpacing = 2.sp),
+                            )
+                            Note(stringResource(R.string.expires_in, formatDuration(left)))
+                        } else {
+                            Note(stringResource(R.string.code_expired))
+                        }
+                    }
+                    PrimaryButton(
+                        stringResource(if (problem != null) R.string.check_again else R.string.new_code),
+                        { asked++ },
                     )
-                    Note(stringResource(R.string.expires_in, formatDuration(left)))
-                } else {
-                    Note(stringResource(R.string.code_expired))
                 }
             }
-            OutlinedButton(onClick = { asked++ }, shape = MaterialTheme.shapes.small) {
-                Text(stringResource(if (problem != null) R.string.check_again else R.string.new_code))
-            }
-            Note(stringResource(R.string.pairing_note))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(stringResource(R.string.paired_browsers), style = MaterialTheme.typography.titleSmall)
-            if (browsers.isEmpty()) Note(stringResource(R.string.none))
-            for (b in browsers) {
-                val seen = b.getLong(if (b.isNull("lastUsed")) "createdAt" else "lastUsed") * 1000
-                Text("${b.getString("label")} (${DateUtils.getRelativeTimeSpanString(seen)})")
+            Note(stringResource(R.string.pairing_note), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+            SectionHeading(stringResource(R.string.paired_browsers))
+            Panel {
+                if (browsers.isEmpty()) Text(stringResource(R.string.none), Modifier.padding(vertical = 8.dp), color = palette.soft)
+                for (b in browsers) {
+                    val seen = b.getLong(if (b.isNull("lastUsed")) "createdAt" else "lastUsed") * 1000
+                    Column(Modifier.padding(vertical = 8.dp)) {
+                        Text(b.getString("label"))
+                        Note(DateUtils.getRelativeTimeSpanString(seen).toString())
+                    }
+                }
             }
             if (browsers.isNotEmpty()) {
-                TextButton(onClick = { confirming = true }) {
-                    Text(stringResource(R.string.remove_all), color = MaterialTheme.colorScheme.error)
-                }
+                TextLink(stringResource(R.string.remove_all), { confirming = true }, color = palette.red)
             }
         }
     }

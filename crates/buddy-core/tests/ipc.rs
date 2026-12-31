@@ -24,6 +24,8 @@ struct Rec {
     batches: Mutex<Vec<AddBatch>>,
     app_opened: Mutex<u32>,
     videos: Mutex<Vec<RequestContext>>,
+    ask: Mutex<Vec<bool>>,
+    picked: Mutex<Option<String>>,
 }
 impl Hooks for Rec {
     fn open_app(&self, _: Option<String>) {
@@ -31,6 +33,12 @@ impl Hooks for Rec {
     }
     fn open_media(&self, r: RequestContext) {
         self.videos.lock().unwrap().push(r);
+    }
+    fn pick_folder(&self, _start: Option<String>) -> Option<String> {
+        self.picked.lock().unwrap().clone()
+    }
+    fn set_ask_before_download(&self, on: bool) {
+        self.ask.lock().unwrap().push(on);
     }
     fn open_add(&self, r: RequestContext) {
         self.opened.lock().unwrap().push(r);
@@ -68,6 +76,7 @@ async fn rig(tweak: impl FnOnce(&mut Config)) -> Rig {
     let mut c = Config {
         download_dir: dl.path().into(),
         category_folders: false,
+        ask_before_download: false,
         min_segment: 256 * 1024,
         ..Default::default()
     };
@@ -459,7 +468,7 @@ async fn status_is_pushed_while_subscribed_and_settings_changes_are_pushed() {
 
 #[tokio::test]
 async fn ask_before_starting_opens_the_add_dialog_but_still_accepts() {
-    let rig = rig(|c| c.ask_before_captured = true).await;
+    let rig = rig(|c| c.ask_before_download = true).await;
     let mut c = Client::connect(&rig, &rig.token).await;
     c.line().await;
     let r = c
@@ -501,6 +510,33 @@ async fn video_requests_open_the_media_dialog_and_report_what_a_link_is() {
 }
 
 #[tokio::test]
+async fn a_preview_answers_with_what_the_page_says_or_with_nulls() {
+    let rig = rig(|_| {}).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let mut ctx = ctx_for(&format!("{}/og", rig.base));
+    ctx["cookies"] = json!("a=1");
+    let r = c.req("media_preview", ctx).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["payload"],
+        json!({ "title": "Clip & TestBrowser/1 a=1", "uploader": null,
+                "thumbnail": "https://img.invalid/t.jpg", "class": "other" })
+    );
+    // A page that can't be reached is still an answer.
+    let r = c
+        .req("media_preview", ctx_for("http://127.0.0.1:1/watch"))
+        .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["payload"],
+        json!({ "title": null, "uploader": null, "thumbnail": null, "class": "other" })
+    );
+    let r = c.req("media_preview", ctx_for("file:///etc/passwd")).await;
+    assert_eq!(r["error"]["code"], "E_BAD_REQUEST");
+}
+
+#[tokio::test]
 async fn magnet_links_and_torrent_files_open_the_add_dialog() {
     let rig = rig(|_| {}).await;
     let mut c = Client::connect(&rig, &rig.token).await;
@@ -537,7 +573,7 @@ async fn magnet_links_and_torrent_files_open_the_add_dialog() {
 async fn the_browser_dialog_can_probe_choose_later_and_skip_the_apps_question() {
     // The app would ask first (Add dialog); the browser's own dialog already did.
     let mut rig = rig(|c| {
-        c.ask_before_captured = true;
+        c.ask_before_download = true;
         c.category_folders = true;
     })
     .await;
@@ -612,4 +648,137 @@ async fn a_video_page_can_be_added_with_a_chosen_quality() {
     // a page that isn't a web address is refused
     let r = c.req("media_add", ctx_for("file:///x")).await;
     assert_eq!(r["error"]["code"], "E_BAD_REQUEST");
+}
+
+#[tokio::test]
+async fn the_browser_window_follows_the_apps_ask_setting_and_can_turn_it_off() {
+    let rig = rig(|c| c.ask_before_download = true).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    let hello = c.line().await.unwrap();
+    let _ = hello;
+    let r = c
+        .req(
+            "hello",
+            json!({ "extVersion": "1", "browser": "chrome", "protocol": PROTOCOL }),
+        )
+        .await;
+    assert_eq!(r["payload"]["defaults"]["askBeforeDownload"], true, "{r}");
+    // "Don't ask again" in the browser's window
+    let r = c
+        .req("set_pref", json!({ "askBeforeDownload": false }))
+        .await;
+    assert_eq!(r["ok"], true);
+    assert_eq!(*rig.hooks.ask.lock().unwrap(), vec![false]);
+    // the app's Settings screen changing it reaches the browser
+    let mut cfg = rig.cfg.lock().unwrap().clone();
+    cfg.ask_before_download = false;
+    rig.ipc.settings_changed(&cfg);
+    loop {
+        let v = c.line().await.unwrap();
+        if v["type"] == "settings_changed" {
+            assert_eq!(v["payload"]["askBeforeDownload"], false);
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_probe_says_when_the_file_is_taken_and_replace_removes_the_old_one() {
+    let mut rig = rig(|c| c.ask_before_download = false).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let url = format!("{}/file/1500000?seed=9&disposition=taken.zip", rig.base);
+    let r = c.req("probe", ctx_for(&url)).await;
+    assert_eq!(r["payload"]["exists"], false, "{r}");
+    std::fs::write(rig.dl.path().join("taken.zip"), b"old").unwrap();
+    let r = c.req("probe", ctx_for(&url)).await;
+    assert_eq!(r["payload"]["exists"], true, "{r}");
+
+    // Without a choice the old file is kept and the new one gets another name.
+    let mut keep = ctx_for(&url);
+    keep["confirmed"] = json!(true);
+    keep["fileName"] = json!("taken.zip");
+    let r = c.req("capture", keep).await;
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let v = wait_for(&mut rig, id, State::Completed).await;
+    assert_eq!(v.file_name, "taken 1.zip");
+    assert_eq!(
+        std::fs::read(rig.dl.path().join("taken.zip")).unwrap(),
+        b"old"
+    );
+
+    // Replace: the old file goes and the name is reused.
+    let mut rep = ctx_for(&url);
+    rep["confirmed"] = json!(true);
+    rep["fileName"] = json!("taken.zip");
+    rep["replaceExisting"] = json!(true);
+    let r = c.req("capture", rep).await;
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let v = wait_for(&mut rig, id, State::Completed).await;
+    assert_eq!(v.file_name, "taken.zip");
+    assert_eq!(
+        std::fs::metadata(rig.dl.path().join("taken.zip"))
+            .unwrap()
+            .len(),
+        1_500_000
+    );
+}
+
+#[tokio::test]
+async fn a_folder_picked_in_the_browser_window_is_used_as_it_is() {
+    let mut rig = rig(|c| c.category_folders = true).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    *rig.hooks.picked.lock().unwrap() = Some(elsewhere.path().to_string_lossy().into_owned());
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let r = c
+        .req(
+            "pick_folder",
+            json!({ "start": rig.dl.path().to_string_lossy() }),
+        )
+        .await;
+    assert_eq!(
+        r["payload"]["folder"],
+        elsewhere.path().to_string_lossy().as_ref(),
+        "{r}"
+    );
+
+    let url = format!("{}/file/1500000?seed=3&disposition=pick.zip", rig.base);
+    let mut ctx = ctx_for(&url);
+    ctx["dir"] = json!(elsewhere.path().to_string_lossy());
+    // the probe shows that folder, with no Compressed subfolder
+    let r = c.req("probe", ctx.clone()).await;
+    assert_eq!(
+        r["payload"]["folder"],
+        elsewhere.path().to_string_lossy().as_ref(),
+        "{r}"
+    );
+    assert_eq!(r["payload"]["exists"], false);
+    ctx["confirmed"] = json!(true);
+    let r = c.req("capture", ctx).await;
+    let id: DownloadId = r["payload"]["downloadId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    wait_for(&mut rig, id, State::Completed).await;
+    assert!(elsewhere.path().join("pick.zip").is_file());
+
+    // A relative or odd folder is ignored: the normal download folder is used.
+    let mut bad = ctx_for(&url);
+    bad["dir"] = json!("..\\..\\somewhere");
+    let r = c.req("probe", bad).await;
+    assert_eq!(
+        r["payload"]["folder"],
+        rig.dl.path().join("Compressed").to_string_lossy().as_ref(),
+        "{r}"
+    );
 }

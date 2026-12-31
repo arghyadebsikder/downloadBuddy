@@ -4,7 +4,7 @@ import { api, errText } from "../api";
 import { isLink } from "../format";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
-import { Button, Dialog } from "./ui";
+import { Button, Dialog, onEnter } from "./ui";
 
 type Phase = { s: "idle" } | { s: "checking" } | { s: "mismatch"; reason: string } | { s: "error"; message: string };
 
@@ -31,20 +31,20 @@ export function RefreshDialog({ id, onClose }: { id: string; onClose(): void }) 
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
           {phase.s === "mismatch" && <Button variant="danger" onClick={() => run(true)}>Restart with this link</Button>}
           <Button variant="primary" disabled={!isLink(url)} loading={busy} onClick={() => run(false)}>Check and continue</Button>
         </>
       }
     >
-      <p style={{ margin: 0, color: "var(--text-muted)" }}>{item?.fileName ? `${item.fileName}: ` : ""}{msg.refreshIntro}</p>
+      <p className="muted">{item?.fileName ? `${item.fileName}: ` : ""}{msg.refreshIntro}</p>
       <div className="field">
         <label htmlFor="r-url">New link</label>
-        <input id="r-url" type="text" value={url} onChange={(e) => { setUrl(e.target.value); setPhase({ s: "idle" }); }} onKeyDown={(e) => e.key === "Enter" && isLink(url) && !busy && run(false)} />
+        <input id="r-url" type="text" value={url} onChange={(e) => { setUrl(e.target.value); setPhase({ s: "idle" }); }} onKeyDown={onEnter(() => { if (isLink(url) && !busy) void run(false); })} />
       </div>
-      {busy && <div className="info wait"><Loader2 size={16} className="spin" />{msg.refreshChecking}</div>}
-      {phase.s === "mismatch" && <div className="info warn"><AlertTriangle size={16} />{phase.reason}</div>}
-      {phase.s === "error" && <div className="info bad"><XCircle size={16} />{phase.message}</div>}
+      {busy && <div className="info" role="status"><Loader2 size={16} className="spin" aria-hidden />{msg.refreshChecking}</div>}
+      {phase.s === "mismatch" && <div className="info box warn" role="alert"><AlertTriangle size={16} aria-hidden />{phase.reason}</div>}
+      {phase.s === "error" && <div className="info bad" role="alert"><XCircle size={16} aria-hidden />{phase.message}</div>}
     </Dialog>
   );
 }

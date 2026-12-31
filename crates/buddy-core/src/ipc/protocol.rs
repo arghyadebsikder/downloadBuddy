@@ -24,6 +24,10 @@ pub struct RequestContext {
     pub start: Option<bool>,
     /// The person already said yes in the browser's own dialog: don't ask again in the app.
     pub confirmed: bool,
+    /// The file name is already taken: delete the old file and use the name.
+    pub replace_existing: bool,
+    /// A folder the person picked in the browser's window (None: the usual download folder).
+    pub dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -60,6 +64,7 @@ pub fn ext_defaults(c: &Config) -> Value {
         "minSizeBytes": c.capture_min_size,
         "excludedSites": c.capture_excluded_sites,
         "capturePrivate": c.capture_private,
+        "askBeforeDownload": c.ask_before_download,
     })
 }
 
@@ -83,6 +88,9 @@ pub fn browser_id(s: &str) -> &'static str {
         "firefox" => "firefox",
         "brave" => "brave",
         "chromium" => "chromium",
+        "vivaldi" => "vivaldi",
+        "opera" => "opera",
+        "librewolf" => "librewolf",
         _ => "other",
     }
 }
@@ -94,6 +102,9 @@ pub fn browser_label(id: &str) -> &'static str {
         "firefox" => "Firefox",
         "brave" => "Brave",
         "chromium" => "Chromium",
+        "vivaldi" => "Vivaldi",
+        "opera" => "Opera",
+        "librewolf" => "LibreWolf",
         _ => "your browser",
     }
 }

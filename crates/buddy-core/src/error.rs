@@ -79,7 +79,8 @@ impl BuddyError {
             Self::Dns => "Couldn't find the server. Check your connection.".into(),
             Self::Tls => "The site's security certificate isn't valid.".into(),
             Self::Http(404) => "File not found on the server.".into(),
-            Self::Http(c) if matches!(*c, 401 | 403 | 410) => {
+            Self::Http(401) => "The server wants a username and password, or the link has expired. Add the download again with a sign-in, or refresh the link.".into(),
+            Self::Http(c) if matches!(*c, 403 | 410) => {
                 "The download link has expired. Refresh it to continue.".into()
             }
             Self::Http(c) => format!("The server returned an error ({c}). Try again later."),

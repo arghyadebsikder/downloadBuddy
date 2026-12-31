@@ -1,6 +1,7 @@
 [package]
 name = "buddy-core"
-version = "0.5.1"
+version = "1.0.0"
+license = "GPL-3.0-only"
 edition = "2021"
 
 [dependencies]
@@ -32,6 +33,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 keepawake = { version = "0.6", optional = true }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"], optional = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
 getrandom = { version = "0.3", optional = true }
 hmac = { version = "0.12", optional = true }
@@ -41,7 +43,7 @@ winreg = "0.55"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:keepawake"]
+desktop = ["dep:keepawake", "dep:keyring"]
 # The HTTP bridge for a browser on the same device (Android).
 bridge = ["dep:axum", "dep:getrandom", "dep:hmac"]
 

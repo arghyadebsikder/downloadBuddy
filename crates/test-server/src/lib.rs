@@ -40,12 +40,52 @@ pub async fn serve(addr: SocketAddr) -> SocketAddr {
             "/page",
             get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<html>hi</html>") }),
         )
+        .route("/og", get(og))
+        .route("/og-moved", get(|| async { moved("/og".into()) }))
+        .route("/og-away", get(og_away))
+        .route(
+            "/og-slow",
+            get(|h: HeaderMap| async {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                og(h).await
+            }),
+        )
         .with_state(st)
         .merge(streams::router());
     let l = tokio::net::TcpListener::bind(addr).await.unwrap();
     let bound = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     bound
+}
+
+/// A video page with `og:` tags. Its title repeats the User-Agent and cookies it was asked with.
+async fn og(h: HeaderMap) -> Response {
+    let sent = |k: header::HeaderName| {
+        h.get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let page = format!(
+        "<!DOCTYPE html><html><head><title>Fallback</title>\
+         <meta property=\"og:title\" content=\"Clip &amp; {} {}\">\
+         <meta property=\"og:image\" content=\"https://img.invalid/t.jpg\">\
+         </head><body>video</body></html>",
+        sent(header::USER_AGENT),
+        sent(header::COOKIE),
+    );
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response()
+}
+
+fn moved(to: String) -> Response {
+    (StatusCode::FOUND, [(header::LOCATION, to)]).into_response()
+}
+
+/// Sends the visitor to another host (the same server under its other name).
+async fn og_away(h: HeaderMap) -> Response {
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
+    let port = host.and_then(|h| h.rsplit_once(':')).map_or("80", |p| p.1);
+    moved(format!("http://localhost:{port}/og"))
 }
 
 /// The byte at `offset` of the file is a pure function of (seed, version, offset).

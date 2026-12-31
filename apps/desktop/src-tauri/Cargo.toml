@@ -1,6 +1,7 @@
 [package]
 name = "download-buddy"
-version = "0.5.1"
+version = "1.0.0"
+license = "GPL-3.0-only"
 edition = "2021"
 
 [lib]
@@ -14,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-clipboard-manager = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"

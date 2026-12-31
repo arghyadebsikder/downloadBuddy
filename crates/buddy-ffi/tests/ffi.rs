@@ -243,6 +243,27 @@ fn yt_dlp_goes_through_the_gateway() {
 }
 
 #[test]
+fn link_class_and_preview() {
+    assert_eq!(link_class("https://youtu.be/abc".into()), "video");
+    assert_eq!(link_class("https://vimeo.com/someone".into()), "videoSite");
+    assert_eq!(link_class("https://example.com/a.zip".into()), "other");
+    let r = Rig::new();
+    let headers = json!([["User-Agent", "Phone/1"]]).to_string();
+    let p = parsed(&r.engine.preview(format!("{}/og", r.base), headers));
+    assert_eq!(p["title"], "Clip & Phone/1");
+    assert_eq!(p["thumbnail"], "https://img.invalid/t.jpg");
+    // Nothing to read, or nothing to reach: all null.
+    let empty = json!({ "title": null, "uploader": null, "thumbnail": null });
+    for url in [
+        format!("{}/page", r.base),
+        "http://127.0.0.1:1/".into(),
+        "x".into(),
+    ] {
+        assert_eq!(parsed(&r.engine.preview(url, String::new())), empty);
+    }
+}
+
+#[test]
 fn torrent_info_and_add() {
     let r = Rig::new();
     let mut torrent = b"d4:infod6:lengthi3e4:name5:a.txt12:piece lengthi16384e6:pieces20:".to_vec();

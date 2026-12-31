@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api", () => ({
-  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), setSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn(), stopSeeding: vi.fn().mockResolvedValue(undefined), torrentInfo: vi.fn(), torrentAdd: vi.fn(), takeOpened: vi.fn().mockResolvedValue(null), cancelFinish: vi.fn(), pickTorrentFile: vi.fn() },
+  api: { probeUrl: vi.fn(), addDownload: vi.fn(), pickFolder: vi.fn(), list: vi.fn(), getSettings: vi.fn(), setSettings: vi.fn(), refreshLink: vi.fn(), getDetails: vi.fn().mockResolvedValue(null), mediaResolve: vi.fn(), mediaAdd: vi.fn(), mediaAddPlaylist: vi.fn(), streamAdd: vi.fn(), stopRecording: vi.fn(), toolsStatus: vi.fn().mockResolvedValue([]), toolsInstall: vi.fn(), stopSeeding: vi.fn().mockResolvedValue(undefined), torrentInfo: vi.fn(), torrentAdd: vi.fn(), takeOpened: vi.fn().mockResolvedValue(null), cancelFinish: vi.fn(), pickTorrentFile: vi.fn(), linkClass: vi.fn().mockResolvedValue("other"), mediaPreview: vi.fn().mockResolvedValue(null), mediaWarm: vi.fn().mockResolvedValue(undefined), freeSpace: vi.fn().mockResolvedValue(null) },
   errText: (e: unknown) => (e as { message: string }).message,
   listenAll: vi.fn(),
   onToolProgress: vi.fn().mockResolvedValue(() => {}),
@@ -33,7 +33,7 @@ const view = (o: Partial<DownloadView> = {}): DownloadView => ({
   state: "downloading", error: null, waitReason: null, attempt: 0, retryAt: null, verifyProgress: null, connectionsActive: 8, resumable: true,
   speedLimit: null, queuePos: 1, createdAt: 1, completedAt: null, source: null, kind: "http", stage: null, thumbnail: null, live: false, ...o,
 });
-const SETTINGS = { settingsVersion: 2, downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeCaptured: false, captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, torrentSeedMinutes: 60, schedules: [], startWithSystem: false };
+const SETTINGS = { settingsVersion: 3, downloadDir: "C:/d", maxConnections: 8, maxActive: 3, minSegment: 1, userAgent: "", theme: "system" as const, closeToTray: true, autoResume: true, keepAwake: true, verifyFiles: true, retryAttempts: 10, connectTimeoutS: 30, readTimeoutS: 60, speedLimit: null, categoryFolders: false, askBeforeDownload: true, showFinishedWindow: true, finishedSound: false, clipboardWatch: false, proxyMode: "system" as const, proxyUrl: "", captureExtensions: ["zip"], captureMinSize: 1048576, captureExcludedSites: [], capturePrivate: false, mediaQuality: "best" as const, mediaContainer: "mp4" as const, mediaSubs: false, mediaCookies: true, ytdlpAutoUpdate: true, torrentRatio: 1, torrentDht: true, torrentSeedMinutes: 60, schedules: [], startWithSystem: false };
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 afterEach(cleanup);
@@ -46,7 +46,7 @@ describe("format", () => {
     expect(formatEta(45)).toBe("45 s");
     expect(formatEta(200)).toBe("3 min 20 s");
     expect(formatEta(3900)).toBe("1 h 5 min");
-    expect(formatEta(null)).toBe("—");
+    expect(formatEta(null)).toBe("");
     expect(formatWhen(1000, 1120)).toBe("2 min ago");
   });
 });
@@ -74,12 +74,12 @@ describe("store", () => {
 describe("row", () => {
   const noop = () => {};
   const states: [State, Partial<DownloadView>, string][] = [
-    ["queued", { downloaded: 0 }, "Queued"],
+    ["queued", { downloaded: 0 }, "Waiting, 1000 B"],
     ["probing", {}, "Connecting…"],
     ["downloading", {}, "64%"],
     ["downloading", { size: null }, "640 B"],
     ["paused", {}, "Paused"],
-    ["completed", { completedAt: 1 }, "Done"],
+    ["completed", { completedAt: 1 }, "1000 B"],
     ["failed", { error: { code: "E_HTTP_404", message: "File not found on the server." } }, "Failed"],
     ["verifying", { verifyProgress: 0.4 }, "Verifying 40%"],
     ["waiting", { waitReason: "network", error: { code: "E_NET_OFFLINE", message: "Waiting for the internet connection." } }, "Waiting for network"],
@@ -97,11 +97,12 @@ describe("row", () => {
     const { container } = render(<DownloadRow item={view({ downloaded: 1000 })} selected={false} onSelect={noop} onOpen={noop} onMenu={noop} onRetry={noop} />);
     expect(container.textContent).toContain("99%");
   });
-  it("shows a progress bar with its percentage beside it", () => {
+  it("fills the row up to its percentage and says it in words", () => {
     const { container } = render(<DownloadRow item={view({ state: "downloading", downloaded: 640, size: 1000 })} selected={false} onSelect={noop} onOpen={noop} onMenu={noop} onRetry={noop} />);
-    const bar = container.querySelector(".barline [role=progressbar]");
-    expect(bar?.getAttribute("aria-valuenow")).toBe("64");
-    expect(container.querySelector(".barline .pct")?.textContent).toBe("64%");
+    const bar = container.querySelector("[role=progressbar]") as HTMLElement;
+    expect(bar.getAttribute("aria-valuenow")).toBe("64");
+    expect(bar.style.width).toBe("64%");
+    expect(container.textContent).toContain("64% of 1000 B, 4 s left");
   });
 });
 
@@ -124,7 +125,7 @@ describe("add dialog", () => {
   it("warns when the server can't resume", async () => {
     vi.mocked(api.probeUrl).mockResolvedValue({ finalUrl: "x", size: 10, ranges: false, suggestedName: "a.bin", baseName: "a.bin", mime: null });
     render(<AddDialog initialUrl="http://h/a.bin" onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByText(/Not resumable · 1 connection/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Not resumable, 1 connection/)).toBeTruthy());
   });
   it("rejects non-links", () => {
     render(<AddDialog initialUrl="hello" onClose={() => {}} />);
@@ -165,7 +166,7 @@ describe("v0.2 screens", () => {
     expect(count("queued")).toBe("2"); // queued + waiting
     expect(count("attention")).toBe("1");
     expect(count("cat:video")).toBe("1");
-    fireEvent.click(screen.getByText("Queued"));
+    fireEvent.click(screen.getByText("Waiting"));
     expect(useDownloads.getState().visible().sort()).toEqual(["b", "c"]);
   });
 
@@ -216,13 +217,13 @@ describe("v0.4 screens", () => {
     const onClose = vi.fn();
     render(<MediaDialog init={init} onClose={onClose} onDirect={() => {}} />);
     await waitFor(() => expect(screen.getByText("Clip")).toBeTruthy());
-    expect(screen.getByText(/Best quality \(1080p\)/)).toBeTruthy();
+    expect(screen.getByText("Best, 1080p")).toBeTruthy();
     expect(screen.getByText("720p")).toBeTruthy();
     expect(screen.queryByText("1080p")).toBeNull(); // best is already 1080p
-    expect(screen.getByText("Audio only (MP3)")).toBeTruthy();
+    expect(screen.getByText("Sound only, MP3")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("720p"));
     fireEvent.click(screen.getByLabelText(/Include subtitles/));
-    fireEvent.click(screen.getByText("Download"));
+    fireEvent.click(screen.getByRole("button", { name: "Download 720p" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const [url, spec, o] = vi.mocked(api.mediaAdd).mock.calls[0];
     expect(url).toBe("http://site/watch?v=1");
@@ -242,7 +243,7 @@ describe("v0.4 screens", () => {
     vi.mocked(api.mediaResolve).mockResolvedValue({ kind: "protected" });
     render(<MediaDialog init={init} onClose={() => {}} onDirect={() => {}} />);
     await waitFor(() => expect(screen.getByTestId("protected")).toBeTruthy());
-    expect(screen.queryByText("Download")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
   });
 
   it("asks for the one-time setup when yt-dlp is missing", async () => {
@@ -280,7 +281,7 @@ describe("v0.4 screens", () => {
     render(<MediaDialog init={{ url: "http://s/list" }} onClose={() => {}} onDirect={() => {}} />);
     await waitFor(() => expect(screen.getByText("Download 2 videos")).toBeTruthy());
     fireEvent.click(screen.getByLabelText(/^One/));
-    fireEvent.click(screen.getByText("Download 1 videos"));
+    fireEvent.click(screen.getByText("Download 1 video"));
     await waitFor(() => expect(api.mediaAddPlaylist).toHaveBeenCalled());
     expect(vi.mocked(api.mediaAddPlaylist).mock.calls[0][0]).toEqual([["http://s/b", "Two"]]);
   });
@@ -336,7 +337,7 @@ describe("v0.5 screens", () => {
     const onOpen = vi.fn();
     const onSelect = vi.fn();
     const { container } = render(<DownloadRow item={seeded()} selected={false} onSelect={onSelect} onOpen={onOpen} onMenu={() => {}} onRetry={() => {}} />);
-    for (const text of ["Seeding 0.42 / 1.0", "3 peers", "↑ 2.0 KB/s"]) expect(container.textContent).toContain(text);
+    for (const text of ["Seeding 0.42 / 1.0", "3 peers", "2.0 KB/s up"]) expect(container.textContent).toContain(text);
     fireEvent.click(screen.getByText("Stop seeding"));
     expect(api.stopSeeding).toHaveBeenCalledWith(["1"]);
     expect(onSelect).not.toHaveBeenCalled();
@@ -464,7 +465,7 @@ describe("YouTube", () => {
   /** The tick box in the Quality list (the "More formats" list has its own). */
   const quality = (label: RegExp) => within(screen.getByRole("radiogroup", { name: "Quality" })).getByLabelText(label);
   const started = async () => {
-    fireEvent.click(screen.getByText("Download"));
+    fireEvent.click(screen.getByRole("button", { name: /^Download/ }));
     await waitFor(() => expect(api.mediaAdd).toHaveBeenCalled());
     return vi.mocked(api.mediaAdd).mock.calls.at(-1)![1];
   };
@@ -482,14 +483,13 @@ describe("YouTube", () => {
 
   it("lists every resolution with its size, and the audio choices apart", async () => {
     await open();
-    expect(screen.getByText(/Best quality \(2160p\)/)).toBeTruthy();
+    expect(screen.getByText("Best, 2160p")).toBeTruthy();
     for (const l of ["1440p", "1080p", "720p", "480p", "360p", "240p", "144p"]) expect(screen.getByText(l), l).toBeTruthy();
-    expect(screen.getByText("≈ 1.4 GB")).toBeTruthy();
-    expect(screen.getByText("≈ 160.0 MB")).toBeTruthy();
-    expect(screen.getByText("Audio only")).toBeTruthy();
-    expect(screen.getByText("Audio only (M4A)")).toBeTruthy();
-    expect(screen.getByText("Audio only (MP3)")).toBeTruthy();
-    expect(screen.getByText("≈ 9.8 MB")).toBeTruthy();
+    expect(screen.getByText("1.4 GB")).toBeTruthy();
+    expect(screen.getByText("160.0 MB")).toBeTruthy();
+    expect(screen.getByText("Sound only, M4A")).toBeTruthy();
+    expect(screen.getByText("Sound only, MP3")).toBeTruthy();
+    expect(screen.getByText("9.8 MB")).toBeTruthy();
   });
 
   it("downloads the best quality when nothing is ticked", async () => {
@@ -505,7 +505,7 @@ describe("YouTube", () => {
     expect(await started()).toMatchObject({ preset, container: "mp4", title: "Big Buck Bunny" });
   });
 
-  it.each([[/Audio only \(M4A\)/, "audioM4a"], [/Audio only \(MP3\)/, "audioMp3"]])("downloads just the audio: %s", async (label, preset) => {
+  it.each([[/Sound only, M4A/, "audioM4a"], [/Sound only, MP3/, "audioMp3"]])("downloads just the audio: %s", async (label, preset) => {
     await open();
     fireEvent.click(quality(label));
     expect(await started()).toMatchObject({ preset });
@@ -540,6 +540,7 @@ describe("YouTube", () => {
   it("a pasted YouTube link opens the video dialog without asking the server first", async () => {
     useDownloads.setState({ settings: SETTINGS, items: {} });
     vi.mocked(api.probeUrl).mockClear();
+    vi.mocked(api.linkClass).mockResolvedValueOnce("video");
     const onVideo = vi.fn();
     render(<AddDialog initialUrl="https://youtu.be/aqz-KE-bpKQ" init={{ headers: [["Cookie", "a=1"]], source: "chrome" } as never} onClose={() => {}} onVideo={onVideo} />);
     await waitFor(() => expect(onVideo).toHaveBeenCalledWith({ url: "https://youtu.be/aqz-KE-bpKQ", headers: [["Cookie", "a=1"]], source: "chrome" }));

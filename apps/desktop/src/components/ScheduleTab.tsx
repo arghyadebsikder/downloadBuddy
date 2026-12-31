@@ -17,7 +17,7 @@ export function ScheduleTab({ s, set }: { s: Settings; set: <K extends keyof Set
             <label><input type="checkbox" checked={r.enabled} onChange={(e) => change(i, { enabled: e.target.checked })} /> On</label>
             <label>Start <input type="time" value={r.start} onChange={(e) => change(i, { start: e.target.value })} /></label>
             <label>Stop <input type="time" value={r.stop ?? ""} onChange={(e) => change(i, { stop: e.target.value || null })} /></label>
-            <IconButton icon={<Trash2 size={14} />} label="Remove rule" onClick={() => set("schedules", rules.filter((_, n) => n !== i))} />
+            <IconButton icon={<Trash2 size={16} aria-hidden />} label="Remove rule" onClick={() => set("schedules", rules.filter((_, n) => n !== i))} />
           </div>
           <div className="chips">
             {DAYS.map((d, n) => (
@@ -31,7 +31,7 @@ export function ScheduleTab({ s, set }: { s: Settings; set: <K extends keyof Set
           </label>
         </div>
       ))}
-      <Button onClick={() => set("schedules", [...rules, NEW])}>Add a time rule</Button>
+      <Button className="start" onClick={() => set("schedules", [...rules, NEW])}>Add a time rule</Button>
     </>
   );
 }

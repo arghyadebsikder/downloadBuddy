@@ -1,7 +1,7 @@
 import type { Preset, Quality } from "./types";
 
 export const LABEL: Record<Preset, string> = {
-  best: "Best quality",
+  best: "Best the video has",
   p4320: "4320p (8K)",
   p2160: "2160p (4K)",
   p1440: "1440p",
@@ -11,8 +11,8 @@ export const LABEL: Record<Preset, string> = {
   p360: "360p",
   p240: "240p",
   p144: "144p",
-  audioMp3: "Audio only (MP3)",
-  audioM4a: "Audio only (M4A)",
+  audioMp3: "Sound only, MP3",
+  audioM4a: "Sound only, M4A",
 };
 
 export const HEIGHT: Partial<Record<Preset, number>> = { p4320: 4320, p2160: 2160, p1440: 1440, p1080: 1080, p720: 720, p480: 480, p360: 360, p240: 240, p144: 144 };
@@ -22,7 +22,20 @@ export const CHOICES: Preset[] = ["best", "p2160", "p1440", "p1080", "p720", "p4
 
 export const isAudio = (p: Preset) => p === "audioMp3" || p === "audioM4a";
 
-export const qualityLabel = (q: Quality) => (q.preset === "best" ? (q.height ? `Best quality (${q.height}p)` : LABEL.best) : LABEL[q.preset]);
+export const qualityLabel = (q: Quality) => (q.preset === "best" ? (q.height ? `Best, ${q.height}p` : LABEL.best) : LABEL[q.preset]);
+
+/** The word on the button: "Download 1080p", "Download MP3". */
+export const shortLabel = (p: Preset) => (p === "best" ? "best quality" : p === "audioMp3" ? "MP3" : p === "audioM4a" ? "M4A" : `${HEIGHT[p]}p`);
+
+/** What is offered before the site has said what the video really has. */
+const INSTANT: Preset[] = ["best", "p1080", "p720", "p480", "p360", "audioM4a", "audioMp3"];
+
+/** The same list, with the preferred quality from Settings in its place if it isn't there. */
+export function instantList(wanted: Preset): Preset[] {
+  if (INSTANT.includes(wanted)) return INSTANT;
+  return CHOICES.filter((p) => p === wanted || INSTANT.includes(p)).sort((a, b) => rank(a) - rank(b));
+}
+const rank = (p: Preset) => (p === "best" ? -1e5 : p === "audioM4a" ? 1 : p === "audioMp3" ? 2 : -(HEIGHT[p] ?? 0));
 
 /** The quality list of a video: the engine's, or a basic one when the site gave no formats. */
 export function qualityList(m: { qualities?: Quality[]; heights: number[]; hasAudio: boolean }): Quality[] {

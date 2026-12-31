@@ -47,6 +47,7 @@ class Publisher(private val app: BuddyApp) {
                     true
                 } catch (e: Exception) {
                     Log.w("buddy", "couldn't save $id", e)
+                    app.repo.publishing.update { it - id } // first, as in move()
                     app.repo.get(id)?.let { app.notifications.saveFailed(it) }
                     app.repo.notice(app.getString(R.string.save_failed))
                     false
@@ -106,7 +107,7 @@ class Publisher(private val app: BuddyApp) {
                 shown = now
                 val f = copied.toFloat() / total
                 app.repo.publishing.update { it + (d.id to f) }
-                app.notifications.saving(d, f)
+                app.notifications.saving(d)
             }
         }
         app.repo.publishing.update { it + (d.id to 0f) }
@@ -134,6 +135,9 @@ class Publisher(private val app: BuddyApp) {
         items.forEach { it.file.delete() }
         val root = File(d.dir, d.fileName)
         if (root.isDirectory) root.deleteRecursively()
+        // No longer moving before what follows is posted, or the service's notification could
+        // still stand for it and take "Downloaded" down as its own.
+        app.repo.publishing.update { it - d.id }
         app.notifications.cancel(d.id)
         if (announce) app.notifications.finished(d.copy(location = location, seeding = null))
     }

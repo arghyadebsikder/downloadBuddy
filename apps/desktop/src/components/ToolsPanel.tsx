@@ -34,7 +34,7 @@ export function ToolsPanel({ onChanged, need }: { onChanged?(t: ToolStatus[]): v
       {tools == null && <span className="muted">Checking…</span>}
       {tools?.map((t) => (
         <div key={t.tool} className="trow" data-tool={t.tool}>
-          <div style={{ flex: 1 }}>
+          <div className="what">
             <strong>{INFO[t.tool].name}</strong>
             <div className="help">{INFO[t.tool].what}</div>
             {busy === t.tool && prog && (
@@ -42,19 +42,19 @@ export function ToolsPanel({ onChanged, need }: { onChanged?(t: ToolStatus[]): v
             )}
           </div>
           {t.installed
-            ? <span className="chip ok"><Check size={12} />{t.version ? `Ready · ${t.version.slice(0, 18)}` : "Ready"}</span>
-            : <span className="chip warn"><TriangleAlert size={12} />Not installed</span>}
+            ? <span className="chip ok"><Check size={14} aria-hidden />{t.version ? `Ready, ${t.version.slice(0, 18)}` : "Ready"}</span>
+            : <span className="chip warn"><TriangleAlert size={14} aria-hidden />Not installed</span>}
           {(!t.installed || t.managed) && t.downloadable && (
-            <Button icon={<Download size={14} />} loading={busy === t.tool} disabled={busy != null} variant={!t.installed && t.tool === need ? "primary" : "secondary"} onClick={() => install(t.tool)}>
+            <Button icon={<Download size={14} aria-hidden />} loading={busy === t.tool} disabled={busy != null} variant={!t.installed && t.tool === need && missing.length < 2 ? "primary" : "secondary"} onClick={() => install(t.tool)}>
               {busy === t.tool && prog ? formatSize(prog.done) : t.installed ? "Update" : "Install"}
             </Button>
           )}
           {!t.installed && !t.downloadable && <span className="help">Install it with your package manager.</span>}
         </div>
       ))}
-      {missing.length > 1 && <Button variant="primary" icon={<Download size={14} />} disabled={busy != null} onClick={installAll}>Install all</Button>}
+      {missing.length > 1 && <Button variant="primary" icon={<Download size={14} aria-hidden />} disabled={busy != null} onClick={installAll}>Install all</Button>}
       <span className="help">Each download is checked against the publisher's SHA-256 checksum before it is used.</span>
-      {err && <div className="info bad">{err}</div>}
+      {err && <div className="info bad" role="alert">{err}</div>}
     </div>
   );
 }

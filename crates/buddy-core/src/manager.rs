@@ -16,6 +16,7 @@ use crate::types::*;
 use crate::{category, verify};
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering::SeqCst},
         Arc, Mutex,
@@ -300,16 +301,37 @@ impl Manager {
             dir = category::sorted_dir(&dir, name, None);
         }
         std::fs::create_dir_all(&dir)?;
+        // "Replace": the person chose to overwrite a file of this name, so remove it now and the
+        // name is free again. A download still in progress under that name is left alone.
+        if req.replace_existing && req.kind != Kind::Torrent {
+            if let Some(n) = req
+                .file_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
+                let old = dir.join(naming::sanitize(n));
+                let in_use = self.entries.values().any(|e| {
+                    e.rec.dir == dir
+                        && e.rec.file_name == naming::sanitize(n)
+                        && e.rec.state != State::Completed
+                });
+                if old.is_file() && !in_use {
+                    std::fs::remove_file(&old)?;
+                }
+            }
+        }
         let file_name = req
             .file_name
             .as_deref()
             .filter(|n| !n.trim().is_empty())
             .map(|n| {
-                naming::unique_path(&dir, &naming::sanitize(n))
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
+                let n = naming::sanitize(n);
+                let path = match req.kind {
+                    Kind::Media => self.video_path(&dir, &n, req.spec.as_ref()),
+                    _ => naming::unique_path(&dir, &n),
+                };
+                path.file_name().unwrap().to_string_lossy().into_owned()
             })
             .unwrap_or_default();
         if req.kind == Kind::Torrent {
@@ -456,6 +478,37 @@ impl Manager {
         }
         self.set_state(id, State::Queued, None);
         self.schedule();
+    }
+
+    /// Like `naming::unique_path` for a video, whose working files are named after the part
+    /// before the extension. One added before its title was known is "video" like every other
+    /// such one until it finishes, so none of them may share that part with an unfinished video.
+    fn video_path(&self, dir: &Path, name: &str, spec: Option<&serde_json::Value>) -> PathBuf {
+        fn stem(n: &str) -> &str {
+            n.rsplit_once('.').map_or(n, |(s, _)| s)
+        }
+        let untitled = |s: Option<&serde_json::Value>| {
+            s.and_then(|s| s.get("title")?.as_str())
+                .is_none_or(|t| t.trim().is_empty())
+        };
+        let shared = |n: &str| {
+            self.entries.values().any(|e| {
+                e.rec.kind == Kind::Media
+                    && e.rec.state != State::Completed
+                    && e.rec.dir == dir
+                    && stem(&e.rec.file_name).eq_ignore_ascii_case(stem(n))
+                    && (untitled(spec) || untitled(e.rec.spec.as_ref()))
+            })
+        };
+        let ext = &name[stem(name).len()..];
+        (0..)
+            .map(|i| match i {
+                0 => name.to_string(),
+                _ => format!("{} {i}{ext}", stem(name)),
+            })
+            .find(|n| !shared(n) && naming::unique_path(dir, n) == dir.join(n))
+            .map(|n| dir.join(n))
+            .unwrap()
     }
 
     fn on_remove(&mut self, id: DownloadId, delete_file: bool) {
@@ -756,6 +809,12 @@ impl Manager {
             }
         }
         if let Some(delete) = e.removing {
+            // It may have saved under another name than it began with (a video's title, found at
+            // the end): that file is the one to delete.
+            if let Outcome::Completed { file_name, .. } = &outcome {
+                e.rec.file_name = file_name.clone();
+                e.rec.state = State::Completed;
+            }
             if e.seed.is_none() {
                 Self::delete_files(&e.rec, delete);
                 self.entries.remove(&id);

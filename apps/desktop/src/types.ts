@@ -111,7 +111,13 @@ export interface Settings {
   speedLimit: number | null;
   settingsVersion: number;
   categoryFolders: boolean;
-  askBeforeCaptured: boolean;
+  /** One switch for the window before every download (browser captures, video grabs, links added here). */
+  askBeforeDownload: boolean;
+  showFinishedWindow: boolean;
+  finishedSound: boolean;
+  clipboardWatch: boolean;
+  proxyMode: "system" | "none" | "manual";
+  proxyUrl: string;
   captureExtensions: string[];
   captureMinSize: number;
   captureExcludedSites: string[];
@@ -246,6 +252,16 @@ export interface ToolStatus {
   downloadable: boolean;
 }
 
+/** A page that is one video, another page of a video site, or anything else (files included). */
+export type LinkClass = "video" | "videoSite" | "other";
+
+/** What a site says about a link before the full lookup: any part may be missing. */
+export interface Preview {
+  title: string | null;
+  uploader: string | null;
+  thumbnail: string | null;
+}
+
 /** A video the browser extension (or the Add dialog) wants to download. */
 export interface MediaInit {
   url: string;
@@ -300,4 +316,17 @@ export interface AddRequest {
   checksum?: string;
   headers?: [string, string][];
   source?: string;
+  /** The name is taken: delete the old file and use it. */
+  replaceExisting?: boolean;
+}
+
+/** One line of the window that opens when downloads finish. */
+export interface Finished {
+  id: string;
+  fileName: string;
+  size: number | null;
+  dir: string;
+  seconds: number;
+  ok: boolean;
+  error: string | null;
 }

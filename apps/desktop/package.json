@@ -1,7 +1,8 @@
 {
   "name": "download-buddy-desktop",
   "private": true,
-  "version": "0.5.1",
+  "version": "1.0.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +13,7 @@
     "bundle": "node ../../scripts/prepare-host.mjs && tauri build --config src-tauri/tauri.bundle.conf.json"
   },
   "dependencies": {
+    "@fontsource-variable/figtree": "6.0.1",
     "@tanstack/react-virtual": "^3",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",

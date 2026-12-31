@@ -36,6 +36,7 @@ impl Rig {
     async fn new() -> Rig {
         let data = tempfile::tempdir().unwrap();
         let cfg = Config {
+            ask_before_download: false,
             download_dir: data.path().into(),
             category_folders: false,
             data_dir: Some(data.path().into()),
@@ -121,6 +122,14 @@ async fn pairing_gives_a_token_that_works_until_revoked() {
     .await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(*rig.hooks.0.lock().unwrap(), ["https://h/a.zip"]);
+    // The preview is one of the messages the bridge lets through (nothing listens on port 1).
+    let (_, r) = send(
+        rig.to(Method::POST, "/v1/media_preview")
+            .bearer_auth(token)
+            .body(json!({ "url": "http://127.0.0.1:1/v" }).to_string()),
+    )
+    .await;
+    assert_eq!(r["payload"]["class"], "other", "{r}");
     let get_add = rig.to(Method::GET, "/v1/add").bearer_auth(token);
     assert_eq!(send(get_add).await.0, StatusCode::NOT_FOUND);
 

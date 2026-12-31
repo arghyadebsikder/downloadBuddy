@@ -1,6 +1,6 @@
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
-/** Binary units, one decimal above KB, none for bytes: 812 B · 4.2 MB · 1.8 GB */
+/** Binary units, one decimal above KB, none for bytes: 812 B, 4.2 MB, 1.8 GB */
 export function formatSize(n: number): string {
   let v = n, u = 0;
   while (v >= 1024 && u < UNITS.length - 1) { v /= 1024; u++; }
@@ -9,9 +9,9 @@ export function formatSize(n: number): string {
 
 export const formatSpeed = (n: number) => `${formatSize(n)}/s`;
 
-/** Two largest units; "—" when unknown. */
+/** Two largest units; nothing when unknown. */
 export function formatEta(secs: number | null): string {
-  if (secs == null) return "—";
+  if (secs == null) return "";
   if (secs < 60) return `${secs} s`;
   if (secs < 3600) return `${Math.floor(secs / 60)} min ${secs % 60} s`;
   if (secs < 86400) return `${Math.floor(secs / 3600)} h ${Math.floor((secs % 3600) / 60)} min`;
@@ -28,6 +28,14 @@ export function formatWhen(ts: number | null, now = Date.now() / 1000): string {
   if (d < 2 * 86400) return "Yesterday";
   if (d < 7 * 86400) return `${Math.floor(d / 86400)} days ago`;
   return new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Free disk space, short: 110 GB, 8.4 GB. */
+export const formatFree = (n: number) => formatSize(n).replace(/^(\d{2,})\.\d /, "$1 ");
+
+/** "youtube.com" for a link; empty for anything that isn't a web address. */
+export function hostOf(url: string): string {
+  try { return new URL(url).host.replace(/^www\./, ""); } catch { return ""; }
 }
 
 export const percent = (done: number, size: number | null) =>
@@ -60,4 +68,4 @@ export const isTorrentFile = (mime?: string | null, name?: string | null) =>
 export const secondsUntil = (ts: number | null, now = Date.now() / 1000) => (ts == null ? null : Math.max(0, Math.ceil(ts - now)));
 
 /** Limits are saved in bytes/s; shown as "512 KB/s" or "5 MB/s". */
-export const formatLimit = (n: number | null) => (n == null ? "Off" : formatSpeed(n));
+export const formatLimit = (n: number | null) => (n == null ? "No speed limit" : `Limited to ${formatSpeed(n)}`);

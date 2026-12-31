@@ -1,22 +1,25 @@
 package com.downloadbuddy.android.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,19 +28,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.downloadbuddy.android.BuddyApp
+import com.downloadbuddy.android.LinkKind
 import com.downloadbuddy.android.R
 import com.downloadbuddy.android.Request
 import com.downloadbuddy.android.Transfers
 import com.downloadbuddy.android.ffi.FfiException
 import com.downloadbuddy.android.linkKind
-import com.downloadbuddy.android.LinkKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,32 +82,40 @@ fun started(app: BuddyApp, ids: List<String>, dest: String?, wifiOnly: Boolean) 
 }
 
 /**
- * Title, scrolling content and buttons that stay in view. Its height is fixed: a sheet that grows
- * when the file list or the video's formats arrive can be left partly off the screen.
+ * Scrolling content with the folder and the main button staying in view under it. Its height is
+ * fixed: a sheet that grows when the file list or the video's formats arrive can be left partly off
+ * the screen. `title` names the sheet; a video's sheet starts with its picture instead of showing it.
  */
 @Composable
-fun SheetBody(title: String, buttons: @Composable () -> Unit, content: LazyListScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).imePadding().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-        Text(
-            title,
-            Modifier.padding(bottom = 12.dp),
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-        ButtonRow(buttons)
+fun SheetBody(
+    title: String,
+    footer: @Composable ColumnScope.() -> Unit,
+    showTitle: Boolean = true,
+    content: LazyListScope.() -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().fillMaxHeight(0.93f).imePadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            .semantics { paneTitle = title },
+    ) {
+        if (showTitle) {
+            Text(
+                title,
+                Modifier.padding(bottom = 14.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.weight(1f), state = list, content = content)
+        // A list that happens to end on a whole row looks complete: the line says there is more.
+        if (list.canScrollForward) HorizontalDivider(color = palette.line)
+        Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = footer)
     }
 }
 
-@Composable
-fun Busy(text: String) = Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-) {
-    CircularProgressIndicator(Modifier.padding(4.dp), strokeWidth = 2.dp)
-    Text(text)
-}
+/** One part of a sheet, with the design's gap under it. */
+fun LazyListScope.block(content: @Composable () -> Unit) = item { Box(Modifier.padding(bottom = 14.dp)) { content() } }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,12 +123,21 @@ fun SheetHost(request: Request, onSwitch: (Request) -> Unit, onClose: () -> Unit
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = palette.bg,
+        contentColor = palette.ink,
+        scrimColor = palette.scrim,
+        dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 14.dp).size(36.dp, 4.dp).clip(CircleShape).background(palette.line)) },
     ) {
         // A different request gets a fresh sheet.
         key(request.javaClass, (request as? Request.Refresh)?.id, (request as? Request.Torrent)) {
             when (request) {
                 is Request.Link -> LinkSheet(request, onTorrent = onSwitch, onClose = onClose)
-                is Request.Torrent -> TorrentSheet(request, onClose)
+                is Request.Torrent -> TorrentSheet(
+                    request,
+                    onClose,
+                    onChange = { onSwitch(Request.Link()) }.takeIf { request.changeable },
+                )
                 is Request.Links -> LinksSheet(request, onClose)
                 is Request.Refresh -> RefreshSheet(request.id, onClose)
             }
@@ -133,11 +158,14 @@ private fun LinksSheet(request: Request.Links, onClose: () -> Unit) {
 
     fun download() = gate {
         busy = true
-        scope.launch {
+        val chosen = picked.sorted()
+        val folder = dest
+        // On the app's scope: closing the sheet part way through must not lose the folder for those added.
+        val adding = app.scope.async(Dispatchers.Main) {
             val ids = mutableListOf<String>()
             var failed: String? = null
             app.io { engine ->
-                for (i in picked.sorted()) {
+                for (i in chosen) {
                     val (url, _) = request.links[i]
                     try {
                         ids += engine.add(addJson(url, request.headers, request.source))
@@ -146,7 +174,11 @@ private fun LinksSheet(request: Request.Links, onClose: () -> Unit) {
                     }
                 }
             }
-            started(app, ids, dest, false)
+            started(app, ids, folder, false)
+            failed
+        }
+        scope.launch {
+            val failed = adding.await()
             if (failed == null) onClose() else {
                 error = failed
                 busy = false
@@ -156,11 +188,18 @@ private fun LinksSheet(request: Request.Links, onClose: () -> Unit) {
 
     SheetBody(
         stringResource(R.string.links_title),
-        buttons = {
-            TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) }
-            Button(onClick = ::download, enabled = picked.isNotEmpty() && !busy, shape = MaterialTheme.shapes.small) {
-                Text(pluralStringResource(R.plurals.download_n, picked.size, picked.size))
-            }
+        footer = {
+            error?.let { Note(it, palette.red) }
+            FolderRow(dest) { dest = it }
+            PrimaryButton(
+                if (busy) stringResource(R.string.adding)
+                else pluralStringResource(R.plurals.download_links, picked.size, picked.size),
+                ::download,
+                Modifier.fillMaxWidth(),
+                enabled = picked.isNotEmpty(),
+                big = true,
+                busy = busy,
+            )
         },
     ) {
         item {
@@ -171,12 +210,14 @@ private fun LinksSheet(request: Request.Links, onClose: () -> Unit) {
         items(request.links.size) { i ->
             val (url, text) = request.links[i]
             val name = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
-            CheckRow(i in picked, listOf(name, text).filter { it.isNotBlank() }.distinct().joinToString("\n"), {
-                picked = if (i in picked) picked - i else picked + i
-            })
+            val label = name.ifBlank { text.ifBlank { url } }
+            CheckRow(
+                i in picked,
+                label,
+                { picked = if (i in picked) picked - i else picked + i },
+                detail = text.takeIf { it.isNotBlank() && it != label },
+            )
         }
-        item { FolderRow(dest) { dest = it } }
-        error?.let { item { Note(it, MaterialTheme.colorScheme.error) } }
     }
 }
 
@@ -207,32 +248,30 @@ private fun RefreshSheet(id: String, onClose: () -> Unit) {
 
     SheetBody(
         stringResource(R.string.refresh_link),
-        buttons = {
-            TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) }
+        footer = {
             if (mismatch != null) {
-                TextButton(onClick = { run(true) }) {
-                    Text(stringResource(R.string.restart_with_link), color = MaterialTheme.colorScheme.error)
-                }
+                QuietButton(
+                    stringResource(R.string.restart_with_link),
+                    { run(true) },
+                    Modifier.fillMaxWidth(),
+                    color = palette.red,
+                )
             }
-            Button(
-                onClick = { run(false) },
+            PrimaryButton(
+                stringResource(R.string.check_continue),
+                { run(false) },
+                Modifier.fillMaxWidth(),
                 enabled = linkKind(url) != LinkKind.NONE && !checking,
-                shape = MaterialTheme.shapes.small,
-            ) { Text(stringResource(R.string.check_continue)) }
+                big = true,
+            )
         },
     ) {
-        item { Note(stringResource(R.string.refresh_intro)) }
-        item {
-            OutlinedTextField(
-                url,
-                { url = it; mismatch = null; error = null },
-                Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.new_link)) },
-                maxLines = 3,
-            )
+        block { Text(stringResource(R.string.refresh_intro), color = palette.soft) }
+        block {
+            Field(url, { url = it; mismatch = null; error = null }, stringResource(R.string.new_link), singleLine = false)
         }
-        if (checking) item { Busy(stringResource(R.string.refresh_checking)) }
-        mismatch?.let { item { Note(it, LocalStatus.current.wait) } }
-        error?.let { item { Note(it, MaterialTheme.colorScheme.error) } }
+        if (checking) block { Busy(stringResource(R.string.refresh_checking)) }
+        mismatch?.let { block { Text(it, color = palette.amber) } }
+        error?.let { block { Text(it, color = palette.red) } }
     }
 }

@@ -46,16 +46,20 @@ export function TorrentDialog({ source, onClose }: { source: string; onClose(): 
   return (
     <Dialog
       title="Download torrent"
+      wide
       onClose={onClose}
-      actions={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!info || picked.size === 0} loading={busy} onClick={start}>Start torrent</Button></>}
+      actions={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!info || picked.size === 0} loading={busy} onClick={start}>Start torrent</Button></>}
     >
-      {!info && !err && <div className="info"><Loader2 size={16} className="spin" />Getting the list of files… This can take a minute for magnet links.</div>}
+      {!info && !err && <div className="info box" role="status"><Loader2 size={16} className="spin" aria-hidden />Getting the list of files… This can take a minute for magnet links.</div>}
       {info && (
         <>
-          <p className="help"><b>{info.name}</b> · {picked.size} of {info.files.length} files · {formatSize(size)}</p>
+          <div>
+            <p><strong>{info.name}</strong></p>
+            <p className="help">{picked.size} of {info.files.length} files, {formatSize(size)}</p>
+          </div>
           <ul className="picklist">
             {info.files.map((f) => (
-              <li key={f.index}><label><input type="checkbox" checked={picked.has(f.index)} onChange={() => toggle(f.index)} /> <span className="t" title={f.path}>{f.path}</span></label><span className="num muted">{formatSize(f.size)}</span></li>
+              <li key={f.index}><label><input type="checkbox" checked={picked.has(f.index)} onChange={() => toggle(f.index)} /> <span className="t" title={f.path}>{f.path}</span></label><span className="num">{formatSize(f.size)}</span></li>
             ))}
           </ul>
           <div className="field">
@@ -67,7 +71,7 @@ export function TorrentDialog({ source, onClose }: { source: string; onClose(): 
           </div>
         </>
       )}
-      {err && <div className="info bad"><XCircle size={16} />{err}</div>}
+      {err && <div className="info bad" role="alert"><XCircle size={16} aria-hidden />{err}</div>}
     </Dialog>
   );
 }

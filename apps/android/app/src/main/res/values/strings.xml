@@ -5,21 +5,38 @@
 
     <!-- List -->
     <string name="downloads">Downloads</string>
-    <string name="add">Add</string>
+    <string name="paste_a_link">Paste a link</string>
     <string name="settings">Settings</string>
+    <string name="search">Search</string>
+    <string name="search_downloads">Search downloads</string>
+    <string name="close_search">Close search</string>
     <string name="back">Back</string>
+    <string name="close">Close</string>
     <string name="more">More</string>
+    <string name="select">Select</string>
     <string name="selected_count">%d selected</string>
     <string name="starting">Starting…</string>
     <string name="filter_all">All</string>
-    <string name="filter_active">Active</string>
-    <string name="filter_queued">Queued</string>
-    <string name="filter_done">Done</string>
-    <string name="filter_failed">Failed</string>
+    <string name="filter_active">Downloading</string>
+    <string name="filter_queued">Waiting</string>
+    <string name="filter_done">Finished</string>
+    <string name="filter_failed">Needs you</string>
+    <string name="group_downloading">Downloading</string>
+    <string name="group_needs_you">Needs you</string>
+    <string name="group_waiting">Waiting</string>
+    <string name="group_paused">Paused</string>
+    <string name="group_today">Finished today</string>
+    <string name="group_earlier">Finished earlier</string>
+    <string name="group_finished">Finished</string>
+    <string name="summary_downloading">%d downloading</string>
+    <string name="summary_waiting">%d waiting</string>
+    <string name="summary_paused">%d paused</string>
+    <string name="summary_seeding">%d seeding</string>
+    <string name="summary_idle">Nothing downloading</string>
     <string name="empty_title">No downloads yet</string>
-    <string name="empty_hint">Share a link from any app to Download Buddy, or tap Add.</string>
+    <string name="empty_hint">Share a link from any app to Download Buddy, or tap Paste a link.</string>
     <string name="empty_filter_title">Nothing here</string>
-    <string name="empty_filter_hint">Downloads that match this view will show up here.</string>
+    <string name="empty_filter_hint">Downloads that match will show up here.</string>
     <string name="removed">Removed %s</string>
     <string name="undo">Undo</string>
     <string name="move_up">Move up</string>
@@ -31,6 +48,8 @@
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
     <string name="retry">Retry</string>
+    <string name="retry_now">Retry now</string>
+    <string name="start_now">Start now</string>
     <string name="cancel">Cancel</string>
     <string name="ok">OK</string>
     <string name="remove">Remove</string>
@@ -38,6 +57,7 @@
     <string name="delete_files_too">Delete the files too</string>
     <string name="stop_seeding">Stop seeding</string>
     <string name="stop_recording">Stop recording</string>
+    <string name="refresh">Refresh</string>
     <string name="refresh_link">Refresh link</string>
     <string name="cant_open">No app on this phone can open that file.</string>
     <plurals name="confirm_remove">
@@ -56,9 +76,13 @@
     <string name="state_failed">Failed</string>
     <string name="state_seeding">Seeding</string>
     <string name="wait_network">Waiting for network</string>
-    <string name="wait_disk">Not enough disk space · retrying</string>
+    <string name="wait_disk">Not enough disk space, retrying</string>
     <string name="wait_constraint">Waiting for Wi-Fi/power</string>
-    <string name="row_seeding">Seeding · %1$.2f · up %2$s</string>
+    <string name="row_seeding">Seeding %1$.2f, %2$s up</string>
+    <string name="row_starts_next">Starts next</string>
+    <string name="row_waiting">Waiting</string>
+    <string name="row_recording">Recording</string>
+    <string name="size_of">%1$s of %2$s</string>
     <string name="time_left">%s left</string>
     <string name="saving">Saving to your folder…</string>
     <string name="save_failed">Couldn\'t save to the folder. The file is still in Download Buddy.</string>
@@ -67,18 +91,20 @@
     <string name="add_title">Add download</string>
     <string name="video_title">Download video</string>
     <string name="record_live">Record live</string>
-    <string name="playlist_title">Download playlist</string>
     <string name="link">Link</string>
     <string name="paste_link">Paste copied link</string>
+    <string name="change_link">Change link</string>
     <string name="no_link_copied">There is no link in what you copied.</string>
     <string name="invalid_link">Paste a web link that starts with http:// or https://, or a magnet link.</string>
     <string name="checking">Checking link…</string>
+    <string name="looking_up">Looking up the page…</string>
     <string name="check_again">Check again</string>
-    <string name="resumable">✓ Resumable</string>
-    <string name="not_resumable">Not resumable · 1 connection</string>
+    <string name="resumable">Resumable</string>
+    <string name="not_resumable">Not resumable, 1 connection</string>
     <string name="web_page">This looks like a web page, not a file.</string>
     <string name="save_as">Save as</string>
     <string name="save_to">Save to</string>
+    <string name="change">Change</string>
     <string name="choose_folder">Choose folder…</string>
     <string name="chosen_folder">Chosen folder</string>
     <string name="use_downloads">Use Downloads</string>
@@ -87,6 +113,7 @@
     <string name="checksum_hint">MD5, SHA-1, SHA-256 or SHA-512; checked when the download finishes.</string>
     <string name="checksum_bad">That isn\'t an MD5, SHA-1, SHA-256 or SHA-512 value.</string>
     <string name="download">Download</string>
+    <string name="download_x">Download %s</string>
     <string name="try_anyway">Try anyway</string>
     <string name="adding">Adding…</string>
     <string name="duplicate">This link is already in your list. Press Download again to add it once more.</string>
@@ -96,8 +123,9 @@
     <string name="tools_missing">Video downloads aren\'t available: the video tools couldn\'t be set up on this device.</string>
     <string name="live">live</string>
     <string name="audio">audio</string>
-    <string name="q_best">Best quality</string>
-    <string name="q_best_at">Best quality (%dp)</string>
+    <string name="q_best">Best the video has</string>
+    <string name="q_best_at">Best, %dp</string>
+    <string name="q_best_stream">Best quality</string>
     <string name="q_4320">4320p (8K)</string>
     <string name="q_2160">2160p (4K)</string>
     <string name="q_1440">1440p</string>
@@ -107,18 +135,28 @@
     <string name="q_360">360p</string>
     <string name="q_240">240p</string>
     <string name="q_144">144p</string>
-    <string name="q_mp3">Audio only (MP3)</string>
-    <string name="q_m4a">Audio only (M4A)</string>
-    <string name="q_audio">Audio only</string>
+    <string name="q_mp3">Sound only, MP3</string>
+    <string name="q_m4a">Sound only, M4A</string>
+    <string name="q_audio">Sound only</string>
+    <string name="short_best">best quality</string>
+    <string name="title_loading">Title is loading</string>
+    <string name="size_loading">Size is loading</string>
+    <string name="sizes_reported">Sizes are what the site reports.</string>
     <string name="include_subtitles">Include subtitles (%s)</string>
     <string name="more_formats">More formats</string>
     <string name="whole_playlist">This video is part of a playlist. Download the whole playlist…</string>
+    <string name="stream_kind">%s stream</string>
+    <string name="quality">Quality</string>
     <string name="select_all">Select all</string>
     <string name="links_title">Download links</string>
     <string name="no_link_found">No link found in that.</string>
-    <plurals name="download_n">
-        <item quantity="one">Download %d</item>
-        <item quantity="other">Download %d</item>
+    <plurals name="download_links">
+        <item quantity="one">Download %d file</item>
+        <item quantity="other">Download %d files</item>
+    </plurals>
+    <plurals name="download_videos">
+        <item quantity="one">Download %d video</item>
+        <item quantity="other">Download %d videos</item>
     </plurals>
     <plurals name="videos">
         <item quantity="one">%d video</item>
@@ -128,7 +166,7 @@
     <!-- Torrents -->
     <string name="torrent_title">Download torrent</string>
     <string name="torrent_loading">Getting the list of files… This can take a minute for magnet links.</string>
-    <string name="torrent_selected">%1$d of %2$d files · %3$s</string>
+    <string name="torrent_selected">%1$d of %2$d files, %3$s</string>
     <string name="free_space">Free space: %s</string>
     <string name="start_torrent">Start torrent</string>
 
@@ -142,11 +180,13 @@
     <!-- Details -->
     <string name="problem">Problem</string>
     <string name="size">Size</string>
+    <string name="unknown">Unknown</string>
     <string name="speed">Speed</string>
     <string name="connections">Connections per download</string>
     <string name="peers">Peers</string>
     <string name="ratio">Ratio</string>
     <string name="uploaded">Uploaded</string>
+    <string name="uploaded_value">%1$s, %2$s</string>
     <string name="saved_in">Saved in</string>
     <string name="in_app_folder">Download Buddy\'s own folder</string>
     <string name="copy_link">Copy link</string>
@@ -155,7 +195,7 @@
     <string name="log">Log</string>
     <string name="checksum_expected">Expected checksum</string>
     <string name="checksum_actual">File checksum</string>
-    <string name="checksum_match">✓ Checksum matches</string>
+    <string name="checksum_match">Checksum matches</string>
 
     <!-- Settings -->
     <string name="group_downloads">Downloads</string>
@@ -187,6 +227,7 @@
     <string name="stop_at">Stop %s</string>
     <string name="no_stop">No stop time</string>
     <string name="add_rule">Add a time rule</string>
+    <string name="rule_on">Time rule on</string>
     <string name="remove_rule">Remove rule</string>
     <string name="battery_off">Battery optimisation is off for Download Buddy: it can carry on in the background.</string>
     <string name="battery_on">Android may stop downloads to save battery. You can turn battery optimisation off for Download Buddy.</string>
@@ -228,7 +269,8 @@
     <string name="allow">Allow</string>
     <string name="not_now">Not now</string>
     <plurals name="downloading">
-        <item quantity="one">%d download</item>
-        <item quantity="other">%d downloads</item>
+        <item quantity="one">%d downloading</item>
+        <item quantity="other">%d downloading</item>
     </plurals>
+    <string name="total_speed">%s in total</string>
 </resources>

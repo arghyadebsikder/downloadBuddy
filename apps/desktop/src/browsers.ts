@@ -12,13 +12,22 @@ export function headersOf(c: { cookies?: string | null; referrer?: string | null
   return h;
 }
 
-export type AddInit = { url: string; fileName?: string; headers?: [string, string][]; source?: string };
+export type AddInit = {
+  url: string;
+  fileName?: string;
+  headers?: [string, string][];
+  source?: string;
+  /** Known to be a plain file (a browser download, or what the video lookup found): don't send it to the video window. */
+  direct?: boolean;
+};
 
 export const initFromRequest = (r: RequestContext): AddInit => ({
   url: r.url,
   fileName: r.fileName || undefined,
   headers: headersOf(r),
   source: r.browser,
+  // The browser was already downloading a file: a video site in its address doesn't make it a video page.
+  direct: r.fileName || r.mime || r.size ? true : undefined,
 });
 
 export type LinkKind = "archive" | "video" | "audio" | "document" | "image" | "other";

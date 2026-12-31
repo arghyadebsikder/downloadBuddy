@@ -18,6 +18,7 @@ pub mod progress;
 pub mod registrar;
 pub mod retry;
 pub mod schedule;
+pub mod secrets;
 pub mod store;
 pub mod stream;
 pub mod torrent;
@@ -55,12 +56,18 @@ pub struct Engine;
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: mpsc::UnboundedSender<Command>,
-    client: reqwest::Client,
+    client: Arc<std::sync::RwLock<reqwest::Client>>,
     ua: String,
     data_dir: Option<std::path::PathBuf>,
     torrents: Arc<torrent::Torrents>,
     dht: bool,
     backend: Option<Arc<dyn MediaBackend>>,
+    /// What previews are fetched with (no redirects to another site).
+    pages: Arc<std::sync::RwLock<reqwest::Client>>,
+    /// Lookups answered lately.
+    recent: Arc<media::resolver::Recent>,
+    /// The yt-dlp started ahead of the next lookup (desktop).
+    warm: media::warm::Warm,
     #[cfg(feature = "bridge")]
     store: store::Store,
     #[cfg(feature = "bridge")]
@@ -79,11 +86,18 @@ impl Engine {
         cfg: Config,
         backend: Option<Arc<dyn MediaBackend>>,
     ) -> (EngineHandle, broadcast::Receiver<Event>) {
+        http::set_proxy(&cfg.proxy_mode, &cfg.proxy_url);
         let (tx, rx) = mpsc::unbounded_channel();
         let (evt, evt_rx) = broadcast::channel(4096);
         let store = match &cfg.data_dir {
             Some(d) => {
                 let _ = std::fs::create_dir_all(d);
+                // Cookies, sign-ins and settings live here: nobody else on this computer reads them.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+                }
                 store::Store::open(Some(&d.join("buddy.db"))).unwrap_or_else(|e| {
                     tracing::error!("can't open the database ({e}); downloads won't be saved");
                     store::Store::open(None).expect("in-memory database")
@@ -96,12 +110,17 @@ impl Engine {
         }
         let handle = EngineHandle {
             tx,
-            client: http::probe_client(&cfg.user_agent),
+            client: Arc::new(std::sync::RwLock::new(http::probe_client(&cfg.user_agent))),
             ua: cfg.user_agent.clone(),
             data_dir: cfg.data_dir.clone(),
             torrents: Default::default(),
             dht: cfg.torrent_dht,
             backend: backend.clone(),
+            pages: Arc::new(std::sync::RwLock::new(media::preview::client(
+                &cfg.user_agent,
+            ))),
+            recent: Default::default(),
+            warm: Default::default(),
             #[cfg(feature = "bridge")]
             store: store.clone(),
             #[cfg(feature = "bridge")]
@@ -120,6 +139,10 @@ fn gone<T>(_: T) -> BuddyError {
 }
 
 impl EngineHandle {
+    fn client(&self) -> reqwest::Client {
+        self.client.read().unwrap().clone()
+    }
+
     pub fn send(&self, cmd: Command) -> error::Result<()> {
         self.tx.send(cmd).map_err(gone)
     }
@@ -158,6 +181,9 @@ impl EngineHandle {
     }
 
     pub fn set_config(&self, cfg: Config) -> error::Result<()> {
+        http::set_proxy(&cfg.proxy_mode, &cfg.proxy_url);
+        *self.client.write().unwrap() = http::probe_client(&cfg.user_agent);
+        *self.pages.write().unwrap() = media::preview::client(&cfg.user_agent);
         self.send(Command::SetConfig(cfg))
     }
 
@@ -184,9 +210,10 @@ impl EngineHandle {
         secs: u64,
     ) -> error::Result<ProbeInfo> {
         let h: HeaderMap = http::header_map(headers);
+        let client = self.client();
         let mut p = tokio::time::timeout(
             std::time::Duration::from_secs(secs),
-            http::probe(&self.client, url, &h),
+            http::probe(&client, url, &h),
         )
         .await
         .map_err(|_| BuddyError::Timeout)??;
@@ -212,9 +239,10 @@ impl EngineHandle {
 
     async fn probe_raw(&self, url: &str, headers: &[(String, String)]) -> error::Result<ProbeInfo> {
         let h: HeaderMap = http::header_map(headers);
+        let client = self.client();
         tokio::time::timeout(
             std::time::Duration::from_secs(15),
-            http::probe(&self.client, url, &h),
+            http::probe(&client, url, &h),
         )
         .await
         .map_err(|_| BuddyError::Timeout)?
@@ -245,9 +273,12 @@ impl EngineHandle {
     /// Pauses everything, waits for the tasks to stop and saves.
     pub async fn shutdown(&self) {
         let (r, rx) = oneshot::channel();
-        if self.send(Command::Shutdown(r)).is_ok() {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(8), rx).await;
-        }
+        let tasks = async {
+            if self.send(Command::Shutdown(r)).is_ok() {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(8), rx).await;
+            }
+        };
+        tokio::join!(tasks, self.warm.close());
     }
 
     /// Ends a live recording and keeps the file.
@@ -276,22 +307,54 @@ impl EngineHandle {
         self.send(Command::SetLocation { id, uri })
     }
 
-    /// What a link is: a file, a stream, a video page, a playlist...
+    /// What a link is: a file, a stream, a video page, a playlist... An answer is remembered
+    /// for a few minutes.
     pub async fn resolve(
         &self,
         url: &str,
         headers: &[(String, String)],
         playlist: bool,
     ) -> error::Result<media::resolver::Resolution> {
-        media::resolver::resolve(
-            &self.client,
+        if let Some(known) = self.recent.get(url, headers, playlist) {
+            return Ok(known);
+        }
+        let found = media::resolver::resolve(
+            &self.client(),
             self.data_dir.as_deref(),
             self.backend.as_ref(),
+            Some(&self.warm),
             url,
             headers,
             playlist,
         )
-        .await
+        .await?;
+        self.recent.put(url, headers, playlist, &found);
+        Ok(found)
+    }
+
+    /// A title and picture for a link, within a few seconds and without yt-dlp: something to
+    /// show while `resolve` works.
+    pub async fn preview(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> error::Result<media::preview::Preview> {
+        let client = self.pages.read().unwrap().clone();
+        media::preview::fetch(&client, url, headers).await
+    }
+
+    /// Starts a yt-dlp ahead of the next lookup, so that it has less to do (desktop: a media
+    /// backend runs its own). Returns at once; needs a tokio runtime.
+    pub fn warm_media(&self) {
+        if self.backend.is_some() || tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        // Without FFmpeg no lookup is made at all (see `resolve`).
+        if let Some(tools) = media::ytdlp::Tools::find(self.data_dir.as_deref(), None) {
+            if tools.ffmpeg.is_some() {
+                media::ytdlp::prepare(&tools, &self.warm);
+            }
+        }
     }
 
     /// Starts or stops the queue the way a schedule rule does.
@@ -326,7 +389,11 @@ impl EngineHandle {
             .data_dir
             .as_deref()
             .ok_or_else(|| BuddyError::Other("No place to keep the tools.".into()))?;
-        media::tools::install(tool, d, progress).await
+        // A waiting yt-dlp would keep Windows from letting go of the program.
+        let _held = self.warm.hold().await;
+        let installed = media::tools::install(tool, d, progress).await;
+        self.recent.clear();
+        installed
     }
 
     /// Replaces a managed yt-dlp that's more than a week old. Returns whether it did.
@@ -335,7 +402,11 @@ impl EngineHandle {
             return false;
         };
         let t = media::tools::Tool::YtDlp;
-        media::tools::update_due(d, t) && media::tools::install(t, d, &|_, _| {}).await.is_ok()
+        if !media::tools::update_due(d, t) {
+            return false;
+        }
+        let _held = self.warm.hold().await;
+        media::tools::install(t, d, &|_, _| {}).await.is_ok()
     }
 
     pub fn data_dir(&self) -> Option<&std::path::Path> {

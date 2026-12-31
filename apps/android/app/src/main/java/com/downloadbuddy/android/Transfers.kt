@@ -1,6 +1,5 @@
 package com.downloadbuddy.android
 
-import android.app.Notification
 import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -92,13 +91,16 @@ object Transfers {
     }
 
     /** Updates the summary notification once a second until nothing can move any more. */
-    suspend fun watch(app: BuddyApp, show: (Notification) -> Unit) {
+    suspend fun watch(app: BuddyApp, tick: () -> Unit = {}) {
         app.io { } // waits for the engine
         var idle = 0
-        while (idle < 5) {
+        // With nothing left at all, not even something waiting, the notification has nothing more to
+        // say and would only sit next to "Downloaded" or the paused download's own.
+        while (idle < if (app.repo.busy) 5 else 2) {
             delay(1000)
             idle = if (app.repo.active) 0 else idle + 1
-            show(app.notifications.summary(app.repo.all()))
+            app.notifications.refresh()
+            tick()
         }
     }
 }
@@ -116,10 +118,7 @@ class TransferJobService : JobService() {
             hosting += params.jobId
             Transfers.hosted++
         }
-        val show: (Notification) -> Unit = {
-            if (Build.VERSION.SDK_INT >= 34) {
-                setNotification(params, Notifications.SUMMARY, it, JOB_END_NOTIFICATION_POLICY_REMOVE)
-            }
+        val handOn = {
             if (handOver && app.repo.active && Transfers.hosted == 0) {
                 handOver = false
                 // From the background, Android 12+ only lets the user bring the service back.
@@ -127,9 +126,16 @@ class TransferJobService : JobService() {
                 else app.notifications.tapToContinue()
             }
         }
-        show(app.notifications.summary(app.repo.all())) // required at once for a user-initiated job
+        // Before Android 14 a job shows nothing, so every download keeps its own notification.
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Posts at once, as a user-initiated job requires.
+            app.notifications.host(params.jobId) {
+                setNotification(params, Notifications.SUMMARY, it, JOB_END_NOTIFICATION_POLICY_REMOVE)
+            }
+        }
+        handOn()
         running[params.jobId] = app.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-            Transfers.watch(app, show)
+            Transfers.watch(app, handOn)
             ended(params.jobId)
             val held = app.repo.busy
             // The waiting job asks to run again itself: scheduling over it would stop it.
@@ -143,6 +149,7 @@ class TransferJobService : JobService() {
     private fun ended(id: Int) {
         running.remove(id)
         if (hosting.remove(id)) Transfers.hosted--
+        (application as BuddyApp).notifications.release(id)
     }
 
     /** The network or charger went away: come back when it does. */
@@ -163,12 +170,13 @@ class TransferService : Service() {
         val app = application as BuddyApp
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         try {
-            ServiceCompat.startForeground(this, Notifications.SUMMARY, app.notifications.summary(app.repo.all()), type)
+            ServiceCompat.startForeground(this, Notifications.SUMMARY, app.notifications.summary(), type)
         } catch (e: IllegalStateException) {
             Log.w("buddy", "foreground service refused", e)
             stopSelf()
             return START_NOT_STICKY
         }
+        app.notifications.host(this) { app.notifications.show(Notifications.SUMMARY, it) }
         if (watching == null) {
             Transfers.hosted++
             // Keeps the CPU on with the screen off (a job does this by itself).
@@ -176,7 +184,7 @@ class TransferService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:transfers")
                 .apply { acquire(12 * 3600 * 1000L) }
             watching = app.scope.launch {
-                Transfers.watch(app) { app.notifications.show(Notifications.SUMMARY, it) }
+                Transfers.watch(app)
                 if (app.repo.busy) Transfers.waitForConstraints(app)
                 stopSelf()
             }
@@ -195,6 +203,8 @@ class TransferService : Service() {
         watching?.cancel()
         watching = null
         wake?.takeIf { it.isHeld }?.release()
+        // Before the notification goes, or a change could post it again behind our back.
+        (application as BuddyApp).notifications.release(this)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 }

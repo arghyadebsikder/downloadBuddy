@@ -1,55 +1,51 @@
+/* The blue theme. Status colour only where the person must act (amber) or something failed (red). */
 :root {
-  --accent: #2563eb;
-  --accent-text: #ffffff;
   --bg: #ffffff;
-  --surface: #f8fafc;
-  --text: #0f172a;
-  --text-muted: #64748b;
-  --border: #e2e8f0;
-  --st-active: #2563eb;
-  --st-done: #16a34a;
-  --st-wait: #b45309;
-  --st-error: #dc2626;
-  --st-process: #7c3aed;
-  --st-idle: #64748b;
-  --bar-wait: #d97706;
-  --radius: 6px;
-  --radius-lg: 10px;
+  --mist: #f3f7ff;
+  --line: #dbe5f7;
+  --ink: #0b1b3a;
+  --soft: #50628a;
+  --blue: #1557ff;
+  --on-blue: #ffffff;
+  --fill: #e1ecff;
+  --amber: #9a5b00;
+  --amber-bg: #fff3dc;
+  --red: #c32330;
+  --scrim: rgba(11, 27, 58, .38);
+  --shadow: 0 12px 32px rgba(11, 27, 58, .16);
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --accent: #60a5fa;
-  --accent-text: #0b1020;
-  --bg: #0b1020;
-  --surface: #131a2e;
-  --text: #e2e8f0;
-  --text-muted: #94a3b8;
-  --border: #24304a;
-  --st-active: #60a5fa;
-  --st-done: #4ade80;
-  --st-wait: #fbbf24;
-  --st-error: #f87171;
-  --st-process: #a78bfa;
-  --st-idle: #94a3b8;
-  --bar-wait: #fbbf24;
+  --bg: #0a1326;
+  --mist: #111d37;
+  --line: #20304f;
+  --ink: #eaf0ff;
+  --soft: #9aacd1;
+  --blue: #6e9dff;
+  --on-blue: #07122b;
+  --fill: #182c57;
+  --amber: #ffc766;
+  --amber-bg: #33270f;
+  --red: #ff8a92;
+  --scrim: rgba(0, 0, 0, .5);
+  --shadow: 0 12px 32px rgba(0, 0, 0, .45);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --accent: #60a5fa;
-    --accent-text: #0b1020;
-    --bg: #0b1020;
-    --surface: #131a2e;
-    --text: #e2e8f0;
-    --text-muted: #94a3b8;
-    --border: #24304a;
-    --st-active: #60a5fa;
-    --st-done: #4ade80;
-    --st-wait: #fbbf24;
-    --st-error: #f87171;
-    --st-process: #a78bfa;
-    --st-idle: #94a3b8;
-    --bar-wait: #fbbf24;
+    --bg: #0a1326;
+    --mist: #111d37;
+    --line: #20304f;
+    --ink: #eaf0ff;
+    --soft: #9aacd1;
+    --blue: #6e9dff;
+    --on-blue: #07122b;
+    --fill: #182c57;
+    --amber: #ffc766;
+    --amber-bg: #33270f;
+    --red: #ff8a92;
+    --scrim: rgba(0, 0, 0, .5);
+    --shadow: 0 12px 32px rgba(0, 0, 0, .45);
     color-scheme: dark;
   }
 }
