@@ -113,6 +113,29 @@ describe("the finished window", () => {
     expect(api.resume).toHaveBeenCalledWith(["2"]);
   });
 
+  it("plays a short beep only when the sound setting is on", async () => {
+    const starts = vi.fn();
+    class FakeAudio {
+      currentTime = 0;
+      destination = {};
+      createOscillator() { return { frequency: { value: 0 }, connect: (n: unknown) => n, start: starts, stop: () => {}, onended: null as null | (() => void) }; }
+      createGain() { return { gain: { value: 0 }, connect: (n: unknown) => n }; }
+      close() { return Promise.resolve(); }
+    }
+    vi.stubGlobal("AudioContext", FakeAudio);
+    const one = [{ id: "1", fileName: "a.zip", size: 10, dir: "C:/d", seconds: 1, ok: true, error: null }];
+    vi.mocked(api.finishedItems).mockResolvedValue(one);
+    vi.mocked(api.getSettings).mockResolvedValue(SETTINGS);
+    const quiet = render(<FinishedView />);
+    await waitFor(() => expect(screen.getByText("Download complete")).toBeTruthy());
+    expect(starts).not.toHaveBeenCalled();
+    quiet.unmount();
+    vi.mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, finishedSound: true });
+    render(<FinishedView />);
+    await waitFor(() => expect(starts).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
+  });
+
   it("turns itself off from the window", async () => {
     vi.mocked(api.getSettings).mockResolvedValue(SETTINGS);
     vi.mocked(api.finishedItems).mockResolvedValue([{ id: "1", fileName: "a.zip", size: 10, dir: "C:/d", seconds: 1, ok: true, error: null }]);

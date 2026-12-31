@@ -36,23 +36,22 @@ export function FinishedView() {
   const [off, setOff] = useState(false);
 
   useEffect(() => {
-    let sound = false;
+    // One beep each time more downloads have ended than the window showed, when the setting is on.
+    let shown = 0;
     const load = async () => {
       const [list, s] = await Promise.all([api.finishedItems(), api.getSettings()]);
-      setItems((old) => { if (list.length > old.length && sound) beep(); return list; });
+      if (list.length > shown && s.finishedSound) beep();
+      shown = list.length;
+      setItems(list);
       setSettings(s);
       applyTheme(s.theme);
-      sound = s.finishedSound;
     };
-    void load().then(() => { /* the first load beeps only if sound is on */ });
+    void load();
     const un = listen("buddy://finished", () => void load());
     const key = (e: KeyboardEvent) => e.key === "Escape" && void api.closeFinished();
     addEventListener("keydown", key);
     return () => { void un.then((f) => f()); removeEventListener("keydown", key); };
   }, []);
-
-  // Beep once for the first batch, when the setting is on.
-  useEffect(() => { if (items.length && settings?.finishedSound && !beeped) { beeped = true; beep(); } }, [items.length, settings?.finishedSound]);
 
   const close = async () => {
     if (off && settings) await api.setSettings({ ...settings, showFinishedWindow: false });
@@ -104,4 +103,3 @@ export function FinishedView() {
   );
 }
 
-let beeped = false;
