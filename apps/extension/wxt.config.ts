@@ -23,7 +23,17 @@ export default defineConfig({
     ],
     host_permissions: ["<all_urls>"],
     ...(browser === "firefox"
-      ? { browser_specific_settings: { gecko: { id: "extension@downloadbuddy.app", strict_min_version: "128.0" } } }
+      ? {
+          browser_specific_settings: {
+            gecko: {
+              id: "extension@downloadbuddy.app",
+              strict_min_version: "128.0",
+              // Mozilla requires this to sign an extension. The link, its cookies and the page it
+              // came from go to the desktop app on the same computer (see PRIVACY.md).
+              data_collection_permissions: { required: ["authenticationInfo", "browsingActivity", "websiteContent"] },
+            },
+          },
+        }
       : { key: devKey }),
   }),
 });
