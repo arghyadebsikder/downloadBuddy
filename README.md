@@ -45,6 +45,7 @@ GitHub deletes artifacts after 90 days. To make new ones, press **Run workflow**
 3. If you see "Windows protected your PC", click **More info**, then **Run anyway**. It appears
    because the app has no paid publisher certificate.
 4. Follow the installer, then open **Download Buddy** from the Start menu.
+
 That is all. YouTube and other video sites work right away.
 
 ### 3. macOS
