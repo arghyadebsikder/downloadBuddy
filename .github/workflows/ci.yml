@@ -98,14 +98,25 @@ jobs:
           pnpm build
           pnpm build:firefox
           pnpm exec playwright-core install chromium
+      # The tests drive the app's window through WebView2's debugging port. GitHub runs jobs as
+      # an administrator, and WebView2 then only takes that switch from a machine-wide policy.
+      - name: Open the app's debugging port for Chromium
+        run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v download-buddy.exe /t REG_SZ /d "--remote-debugging-port=9223" /f
+        shell: pwsh
       - name: Chromium
         shell: bash
         working-directory: apps/extension
         run: |
           set -o pipefail
           node e2e/chromium.mjs 2>&1 | tee e2e.log && exit 0
-          echo "::error::$(grep -E -A3 '^FAIL' e2e.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::error::$(grep -E -A3 '^(PASS|FAIL)' e2e.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit 1
+      # The tests drive the app's window through WebView2's debugging port. GitHub runs jobs as
+      # an administrator, and WebView2 then only takes that switch from a machine-wide policy.
+      - name: Open the app's debugging port for Firefox
+        if: success() || failure()
+        run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v download-buddy.exe /t REG_SZ /d "--remote-debugging-port=9224" /f
+        shell: pwsh
       - name: Firefox
         if: success() || failure()
         shell: bash
@@ -113,5 +124,5 @@ jobs:
         run: |
           set -o pipefail
           node e2e/firefox.mjs 2>&1 | tee e2e-firefox.log && exit 0
-          echo "::error::$(grep -E -A3 '^FAIL' e2e-firefox.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::error::$(grep -E -A3 '^(PASS|FAIL)' e2e-firefox.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit 1
