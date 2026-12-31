@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and pull requests are welcome.
+Bug reports and pull requests are welcome. Contributions are accepted under [GPL-3.0](LICENSE).
 
 - A bug report needs the version, the system, the browser if the extension is involved, and the
   steps. A public test link helps a lot; remove anything private from it.

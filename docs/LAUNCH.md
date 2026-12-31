@@ -4,8 +4,7 @@ Everything here is free.
 
 ## Before the first release
 
-- [ ] Choose the license and add the `LICENSE` file. GPL-3.0 fits: the Android app uses a GPL-3.0
-      library.
+- [x] License: GPL-3.0, in the `LICENSE` file.
 - [ ] GitHub > Settings > Code security: turn on **Private vulnerability reporting**.
 - [ ] Merge the release branch into `main`.
 - [ ] Optional, for a Firefox extension that stays installed: create a key at

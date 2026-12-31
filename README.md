@@ -166,3 +166,9 @@ everything into `release\`. Android: see [docs/ANDROID.md](docs/ANDROID.md).
 
 [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) ·
 [Changes](CHANGELOG.md) · [Third-party software](THIRD_PARTY_NOTICES.md)
+
+## License
+
+[GPL-3.0](LICENSE). You may use, study, change and share Download Buddy. If you distribute it or a
+changed version, you must give its source code under the same license. It comes with no warranty.
+Software packed with it keeps its own license ([Third-party software](THIRD_PARTY_NOTICES.md)).
