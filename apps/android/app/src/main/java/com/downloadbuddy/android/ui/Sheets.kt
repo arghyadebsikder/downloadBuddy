@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -104,7 +106,10 @@ fun SheetBody(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        LazyColumn(Modifier.weight(1f), content = content)
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.weight(1f), state = list, content = content)
+        // A list that happens to end on a whole row looks complete: the line says there is more.
+        if (list.canScrollForward) HorizontalDivider(color = palette.line)
         Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = footer)
     }
 }
