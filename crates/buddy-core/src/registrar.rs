@@ -321,7 +321,9 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), BROWSERS.len());
-        assert!(BROWSERS.iter().all(|b| b.id == crate::ipc::protocol::browser_id(b.id)));
+        assert!(BROWSERS
+            .iter()
+            .all(|b| b.id == crate::ipc::protocol::browser_id(b.id)));
     }
 
     #[test]

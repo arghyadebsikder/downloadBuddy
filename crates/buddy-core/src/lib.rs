@@ -18,6 +18,7 @@ pub mod progress;
 pub mod registrar;
 pub mod retry;
 pub mod schedule;
+pub mod secrets;
 pub mod store;
 pub mod stream;
 pub mod torrent;
@@ -85,6 +86,12 @@ impl Engine {
         let store = match &cfg.data_dir {
             Some(d) => {
                 let _ = std::fs::create_dir_all(d);
+                // Cookies, sign-ins and settings live here: nobody else on this computer reads them.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+                }
                 store::Store::open(Some(&d.join("buddy.db"))).unwrap_or_else(|e| {
                     tracing::error!("can't open the database ({e}); downloads won't be saved");
                     store::Store::open(None).expect("in-memory database")

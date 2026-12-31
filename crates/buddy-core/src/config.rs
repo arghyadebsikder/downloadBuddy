@@ -156,11 +156,21 @@ impl Config {
             c.show_finished_window = true;
         }
         c.settings_version = SETTINGS_VERSION;
+        c.proxy_url = crate::secrets::reveal(&c.proxy_url);
         c
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        std::fs::write(path, serde_json::to_string_pretty(self).unwrap())
+        let before = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["proxyUrl"].as_str().map(String::from))
+            .unwrap_or_default();
+        let on_disk = Self {
+            proxy_url: crate::secrets::hide(&self.proxy_url, &before),
+            ..self.clone()
+        };
+        std::fs::write(path, serde_json::to_string_pretty(&on_disk).unwrap())
     }
 
     /// Checks ranges and the download folder; returns a plain-language error.
