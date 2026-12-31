@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -49,11 +48,32 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 
     // youtubedl-android runs its Python and FFmpeg from the unpacked library folder.
     packaging { jniLibs { useLegacyPackaging = true } }
 }
+
+// The engine is Rust and is built outside Gradle. Say so plainly when it hasn't been, instead of
+// failing later with hundreds of "unresolved reference" errors.
+val checkEngine = tasks.register("checkEngine") {
+    val needed = listOf(
+        "src/main/jniLibs/arm64-v8a/libbuddy_ffi.so",
+        "src/main/java/com/downloadbuddy/android/ffi/buddy_ffi.kt",
+        "src/main/res/raw/ytdlp",
+    ).map { layout.projectDirectory.file(it).asFile }
+    doLast {
+        val missing = needed.filterNot { it.exists() }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "The download engine isn't built yet. In the project folder run\n" +
+                    "  powershell -ExecutionPolicy Bypass -File scripts\\build-android-engine.ps1   (Windows)\n" +
+                    "  bash apps/android/rust.sh                                                  (macOS, Linux)\n" +
+                    "then build again. See docs/ANDROID.md. Missing: " + missing.joinToString { it.name },
+            )
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(checkEngine) }
 
 dependencies {
     val compose = platform("androidx.compose:compose-bom:2024.10.01")
