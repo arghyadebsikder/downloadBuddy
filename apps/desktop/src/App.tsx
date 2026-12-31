@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { api, listenAll } from "./api";
 import { AddDialog } from "./components/AddDialog";
@@ -8,13 +9,13 @@ import { RefreshDialog } from "./components/RefreshDialog";
 import { SelectLinksDialog } from "./components/SelectLinksDialog";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { StatusBar } from "./components/StatusBar";
 import { TorrentDialog } from "./components/TorrentDialog";
 import { FinishCountdown } from "./components/FinishCountdown";
 import { Toolbar } from "./components/Toolbar";
 import { Button, Dialog, Toasts } from "./components/ui";
 import { browserName, initFromRequest, mediaFromRequest, type AddInit } from "./browsers";
 import { isLink, isTorrent, isTorrentFile } from "./format";
+import { warm } from "./links";
 import { msg } from "./messages";
 import { applyTheme, useDownloads } from "./store";
 import type { AddBatch, FinishAction, MediaInit } from "./types";
@@ -40,7 +41,14 @@ export default function App() {
   const next = pending[0];
   const done = () => setPending((q) => q.filter((p) => p.key !== next.key));
   const [links, setLinks] = useState<AddBatch | null>(null);
-  const [media, setMedia] = useState<MediaInit | null>(null);
+  // Video windows take turns too. Asking for the same link again starts its window over, with the newer sign-in.
+  const [videos, setVideos] = useState<(MediaInit & { key: number })[]>([]);
+  const openVideo = (m: MediaInit) => {
+    const v = { ...m, key: ++keys };
+    setVideos((q) => (q.some((o) => o.url === v.url) ? q.map((o) => (o.url === v.url ? v : o)) : [...q, v]));
+  };
+  const video = videos[0];
+  const closeVideo = () => setVideos((q) => q.filter((v) => v.key !== video.key));
   const [settings, setSettings] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const [refreshing, setRefreshing] = useState<string | null>(null);
@@ -60,7 +68,7 @@ export default function App() {
       trayHint: () => s.toast("info", msg.trayHint),
       openAdd: (r) => ask(initFromRequest(r), isTorrent(r.url) || isTorrentFile(r.mime, r.fileName)),
       selectLinks: (b) => setLinks(b),
-      openMedia: (r) => setMedia(mediaFromRequest(r)),
+      openMedia: (r) => openVideo(mediaFromRequest(r)),
       openTorrent: openedByTheSystem,
       queueFinished: (e) => setFinishing(e),
       settings: (c) => { useDownloads.setState({ settings: c }); applyTheme(c.theme); },
@@ -75,6 +83,7 @@ export default function App() {
   useEffect(() => {
     const modal = () => !!document.querySelector(".overlay");
     const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "");
+    const onControl = () => !!document.activeElement?.closest("button, summary");
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const s = useDownloads.getState();
@@ -82,7 +91,13 @@ export default function App() {
       if (mod && e.key === "n") { e.preventDefault(); setAdding(""); }
       else if (mod && e.key === ",") { e.preventDefault(); setSettings(true); }
       else if (typing()) return;
-      else if (mod && e.key === "a") { e.preventDefault(); s.selectAll(); }
+      else if (onControl() && (e.key === " " || (e.key === "Enter" && !e.altKey))) return; // the button's own keys
+      else if (mod && e.key === "a") {
+        e.preventDefault();
+        s.selectAll();
+        // Space and Enter are now meant for what is selected, not for a button that still had the focus.
+        if (onControl()) (document.activeElement as HTMLElement).blur();
+      }
       else if (e.key === " " && s.selection.size) {
         e.preventDefault();
         const sel = [...s.selection].map((id) => s.items[id]);
@@ -96,7 +111,8 @@ export default function App() {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.clipboardData?.getData("text")?.trim() ?? "";
       const several = t.split(/\s+/).filter(isLink).length > 1;
-      if (!modal() && !typing() && (isLink(t) || isTorrent(t) || several)) setAdding(t);
+      // Cancelled: the header field has taken this link already.
+      if (!e.defaultPrevented && !modal() && !typing() && (isLink(t) || isTorrent(t) || several)) setAdding(t);
     };
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
@@ -104,33 +120,35 @@ export default function App() {
       if (isLink(t) || isTorrent(t)) setAdding(t);
     };
     const over = (e: DragEvent) => e.preventDefault();
+    // Coming back to the window usually means a link is about to be pasted.
+    window.addEventListener("focus", warm);
     window.addEventListener("keydown", onKey);
     window.addEventListener("paste", onPaste);
     window.addEventListener("drop", onDrop);
     window.addEventListener("dragover", over);
-    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("paste", onPaste); window.removeEventListener("drop", onDrop); window.removeEventListener("dragover", over); };
+    return () => { window.removeEventListener("focus", warm); window.removeEventListener("keydown", onKey); window.removeEventListener("paste", onPaste); window.removeEventListener("drop", onDrop); window.removeEventListener("dragover", over); };
   }, []);
 
   if (!ready) return null;
   const doomed = removing?.map((id) => st.items[id]).filter(Boolean) ?? [];
   const anyDone = doomed.some((d) => d.state === "completed");
+  const open = details && st.items[details] ? details : null;
   return (
     <div className="app">
-      <Toolbar onAdd={setAdding} onSettings={() => setSettings(true)} onAskRemove={setRemoving} onDetails={setDetails} />
-      <div className="body">
+      <Toolbar onAdd={setAdding} onSettings={() => setSettings(true)} />
+      <div className={clsx("body", open && "with-details")}>
         <Sidebar />
         <main className="main">
-          <DownloadList onAskRemove={setRemoving} onRefresh={setRefreshing} onDetails={setDetails} />
-          {details && st.items[details] && <DetailsPanel id={details} onClose={() => setDetails(null)} />}
+          <DownloadList onAskRemove={setRemoving} onRefresh={setRefreshing} onDetails={setDetails} detailsId={open} />
         </main>
+        {open && <DetailsPanel id={open} onClose={() => setDetails(null)} onRefresh={setRefreshing} />}
       </div>
-      <StatusBar />
       {refreshing && <RefreshDialog id={refreshing} onClose={() => setRefreshing(null)} />}
       {next && (next.torrent
         ? <TorrentDialog key={next.key} source={next.url} onClose={done} />
-        : <AddDialog key={next.key} initialUrl={next.url} init={next} onClose={done} onVideo={(m) => { done(); setMedia(m); }} onTorrent={(url) => setPending((q) => q.map((p) => (p.key === next.key ? { ...p, url, torrent: true } : p)))} />)}
+        : <AddDialog key={next.key} initialUrl={next.url} init={next} onClose={done} onVideo={(m) => { done(); openVideo(m); }} onTorrent={(url) => setPending((q) => q.map((p) => (p.key === next.key ? { ...p, url, torrent: true } : p)))} />)}
       {finishing && <FinishCountdown {...finishing} onDone={() => setFinishing(null)} onCancel={() => { void api.cancelFinish(); setFinishing(null); }} />}
-      {media && <MediaDialog init={media} onClose={() => setMedia(null)} onDirect={(url) => { setMedia(null); ask({ ...media, url }); }} />}
+      {video && <MediaDialog key={video.key} init={video} onClose={closeVideo} onDirect={(url) => { closeVideo(); ask({ ...video, url, direct: true }); }} />}
       {links && <SelectLinksDialog batch={links} onClose={() => setLinks(null)} />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
       {removing && doomed.length > 0 && (
@@ -139,13 +157,13 @@ export default function App() {
           onClose={() => setRemoving(null)}
           actions={
             <>
-              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button>
               <Button variant={anyDone ? "secondary" : "primary"} onClick={() => { st.remove(removing, false); setRemoving(null); }}>Remove from list</Button>
               {anyDone && <Button variant="danger" onClick={() => { st.remove(removing, true); setRemoving(null); }}>Delete file</Button>}
             </>
           }
         >
-          <p style={{ margin: 0, color: "var(--text-muted)" }}>{msg.removeHint}</p>
+          <p className="muted">{msg.removeHint}</p>
         </Dialog>
       )}
       <Toasts />

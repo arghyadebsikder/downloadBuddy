@@ -28,6 +28,52 @@ export const matchesQuery = (v: DownloadView, q: string) => {
   return !t || v.fileName.toLowerCase().includes(t) || v.url.toLowerCase().includes(t);
 };
 
+export type Group = "downloading" | "attention" | "waiting" | "paused" | "today" | "earlier";
+
+const GROUPS: [Group, string][] = [
+  ["downloading", "Downloading"],
+  ["attention", "Needs you"],
+  ["waiting", "Waiting"],
+  ["paused", "Paused"],
+  ["today", "Finished today"],
+  ["earlier", "Finished earlier"],
+];
+
+const groupOf = (v: DownloadView, today: number): Group =>
+  v.state === "completed" ? ((v.completedAt ?? v.createdAt) >= today ? "today" : "earlier")
+  : v.state === "paused" ? "paused"
+  : matches(v, "attention") ? "attention"
+  : matches(v, "queued") ? "waiting"
+  : "downloading";
+
+/** Newest first; the queue is in start order, finished downloads in the order they ended. */
+const ORDER: Partial<Record<Group, (a: DownloadView, b: DownloadView) => number>> = {
+  waiting: (a, b) => a.queuePos - b.queuePos,
+  today: (a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0),
+  earlier: (a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0),
+};
+const newest = (a: DownloadView, b: DownloadView) => b.createdAt - a.createdAt || b.queuePos - a.queuePos;
+
+/** One line of the list: a group heading or a download. */
+export type Entry = { key: string; group: Group; label: string } | { key: string; group: Group; id: string };
+
+/** What the list shows for a view and a search, in order: each group's heading, then its downloads. */
+export function arrange(items: Record<string, DownloadView>, filter: Filter, query: string): Entry[] {
+  const today = new Date().setHours(0, 0, 0, 0) / 1000;
+  const found: Partial<Record<Group, DownloadView[]>> = {};
+  for (const v of Object.values(items)) {
+    if (matches(v, filter) && matchesQuery(v, query)) (found[groupOf(v, today)] ??= []).push(v);
+  }
+  return GROUPS.flatMap(([group, label]) => {
+    const list = found[group];
+    if (!list) return [];
+    list.sort((a, b) => ORDER[group]?.(a, b) || newest(a, b));
+    // "earlier" only means something next to "today".
+    const head: Entry = { key: `group:${group}`, group, label: group === "earlier" && !found.today ? "Finished" : label };
+    return [head, ...list.map((v): Entry => ({ key: v.id, group, id: v.id }))];
+  });
+}
+
 interface S {
   items: Record<string, DownloadView>;
   filter: Filter;
@@ -66,10 +112,6 @@ export const applyTheme = (t: Settings["theme"]) => {
   if (t === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
 };
-
-/** Newest first, except the queue view which is in start order. */
-export const sortFor = (items: DownloadView[], f: Filter) =>
-  [...items].sort(f === "queued" ? (a, b) => a.queuePos - b.queuePos : (a, b) => b.createdAt - a.createdAt || b.queuePos - a.queuePos);
 
 export const useDownloads = create<S>((set, get) => ({
   items: {},
@@ -133,7 +175,7 @@ export const useDownloads = create<S>((set, get) => ({
   setFilter: (filter) => set({ filter, selection: new Set(), anchor: null }),
   visible: () => {
     const { items, filter, query } = get();
-    return sortFor(Object.values(items).filter((v) => matches(v, filter) && matchesQuery(v, query)), filter).map((v) => v.id);
+    return arrange(items, filter, query).flatMap((e) => ("id" in e ? [e.id] : []));
   },
 
   select(id, mode) {

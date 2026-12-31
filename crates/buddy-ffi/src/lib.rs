@@ -272,6 +272,13 @@ impl BuddyEngine {
         Ok(json(&self.wait(self.engine.resolve(&url, &h, playlist))?))
     }
 
+    /// Preview ({"title","uploader","thumbnail"}), to show while `resolve` works. All null when
+    /// the page can't be read.
+    pub fn preview(&self, url: String, headers_json: String) -> String {
+        let h = headers(&headers_json).unwrap_or_default();
+        json(&self.wait(self.engine.preview(&url, &h)).unwrap_or_default())
+    }
+
     pub fn add_media(
         &self,
         url: String,
@@ -480,6 +487,13 @@ impl BuddyEngine {
         self.stop_bridge();
         self.wait(self.engine.shutdown());
     }
+}
+
+/// "video", "videoSite" or "other", from the address alone: whether to open the video sheet at
+/// once.
+#[uniffi::export]
+pub fn link_class(url: String) -> String {
+    buddy_core::media::sites::classify(&url).as_str().into()
 }
 
 /// "md5", "sha1", "sha256" or "sha512" when `text` is a checksum, else None.

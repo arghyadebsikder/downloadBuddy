@@ -29,7 +29,7 @@ function collectLinks() {
 function notice(text: string) {
   const d = document.createElement("div");
   d.textContent = text;
-  d.style.cssText = "all:initial;position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);max-width:90vw;font:13px system-ui,sans-serif;color:#fff;background:#1f2937;padding:10px 14px;border-radius:8px";
+  d.style.cssText = "all:initial;position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);box-sizing:border-box;width:max-content;max-width:90vw;font:14px/1.4 'Segoe UI',system-ui,sans-serif;color:#fff;background:#0b1b3a;border:1px solid #20304f;padding:12px 16px;border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.3)";
   document.documentElement.append(d);
   setTimeout(() => d.remove(), 5000);
 }

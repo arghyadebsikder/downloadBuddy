@@ -1,24 +1,65 @@
-:root { color-scheme: light dark; font: 13px/1.45 system-ui, "Segoe UI", sans-serif; }
-body { margin: 0; width: 340px; min-height: 160px; max-height: 420px; }
-.p { padding: 14px; }
-body.mobile { width: auto; max-height: none; font-size: 15px; }
-a.button { display: inline-block; padding: 8px 14px; border-radius: 8px; text-decoration: none; }
-a.button.primary { background: #2563eb; color: #fff; }
-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-h2 { font-size: 14px; margin: 4px 0; }
-.muted { color: #8a8f98; }
-.small { font-size: 12px; }
-button { padding: 6px 12px; border-radius: 8px; border: 1px solid #8884; background: transparent; color: inherit; cursor: pointer; font: inherit; }
-button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.actions { margin-top: 12px; justify-content: flex-start; }
-.dl { margin-top: 8px; }
-.name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar { height: 4px; background: #8883; border-radius: 4px; margin-top: 3px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: #2563eb; }
-.dot { width: 9px; height: 9px; border-radius: 50%; background: #8a8f98; }
-.dot.connected { background: #16a34a; }
-.dot.version-mismatch, .dot.not-installed { background: #dc2626; }
-hr { border: 0; border-top: 1px solid #8883; margin: 12px 0; }
-.toggle { display: flex; gap: 8px; align-items: center; }
-a { color: #2563eb; }
+body { width: 360px; }
+/* The browser caps a popup at 600px: the header and footer stay, the middle scrolls. */
+.popup { display: flex; flex-direction: column; max-height: 600px; }
+.wait { padding: 24px 16px; }
+
+header { display: flex; align-items: center; gap: 10px; padding: 12px 10px 10px 16px; }
+header h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iconbtn { display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--soft); cursor: pointer; }
+.iconbtn:hover { background: var(--mist); }
+
+main { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; padding: 2px 12px 14px; }
+main > section { flex: none; }
+h2 { font-size: 13px; font-weight: 600; color: var(--soft); }
+
+.state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 4px 4px 6px; }
+.state h2 { font-size: 15px; font-weight: 700; color: var(--ink); }
+.state .btn { margin-top: 4px; }
+
+.card { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 16px; background: var(--mist); }
+.cardhead { display: flex; align-items: center; gap: 12px; }
+.cardhead .thumb { width: 104px; height: 58px; }
+.title { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; line-height: 1.3; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.cardrow { display: flex; gap: 8px; }
+.card .link { align-self: flex-start; margin: -4px 0; font-size: 13px; }
+.select { position: relative; flex: 1; min-width: 0; }
+.select select { width: 100%; height: 40px; appearance: none; padding: 0 36px 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-weight: 600; cursor: pointer; }
+.select .icon { position: absolute; top: 11px; right: 12px; color: var(--soft); pointer-events: none; }
+
+.list { display: flex; flex-direction: column; gap: 6px; }
+.list h2 { padding: 0 4px 2px; }
+.text { flex: 1; min-width: 0; }
+.name { overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.sub { overflow: hidden; font-size: 13px; color: var(--soft); white-space: nowrap; text-overflow: ellipsis; }
+.more { padding: 0 4px; }
+
+/* The row is its own progress bar: a pale fill with a blue line along its bottom. */
+.dl { position: relative; flex: none; height: 54px; overflow: hidden; border-radius: 12px; background: var(--mist); }
+.fill { position: absolute; top: 0; bottom: 0; left: 0; border-bottom: 3px solid var(--blue); background: var(--fill); transition: width .4s ease; }
+.fill.sweep { left: 0; width: 35%; animation: sweep 1.4s ease-in-out infinite alternate; }
+@keyframes sweep { to { transform: translateX(186%); } }
+.in { position: relative; display: flex; align-items: center; gap: 14px; height: 100%; padding: 0 14px; }
+.in > .icon { color: var(--blue); }
+
+.stream { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 4px 0 14px; }
+.stream > .icon { color: var(--soft); }
+.stream .btn { min-height: 36px; padding: 0 14px; }
+.links { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
+
+footer { display: flex; flex: none; flex-direction: column; gap: 10px; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.toggle { display: flex; align-items: center; gap: 12px; min-height: 32px; font-weight: 500; cursor: pointer; }
+.toggle span { flex: 1; }
+/* A switch drawn from the checkbox itself, so the keyboard and screen readers keep working. */
+.toggle input[type="checkbox"] { position: relative; width: 40px; height: 24px; margin: 0; appearance: none; border-radius: 12px; background: var(--soft); cursor: pointer; transition: background .15s; }
+.toggle input[type="checkbox"]::after { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--bg); content: ""; transition: transform .15s; }
+.toggle input[type="checkbox"]:checked { background: var(--blue); }
+.toggle input[type="checkbox"]:checked::after { background: var(--on-blue); transform: translateX(16px); }
+
+/* Android browsers: the popup is the whole screen, and everything is finger sized. */
+body.mobile { width: auto; font-size: 15px; }
+body.mobile .popup { max-height: none; min-height: 100vh; }
+body.mobile .btn, body.mobile .select select { min-height: 44px; height: auto; }
+body.mobile .select .icon { top: 13px; }
+body.mobile .iconbtn { width: 44px; height: 44px; }
+body.mobile .toggle, body.mobile .links a { min-height: 44px; }
+body.mobile .links a { display: inline-flex; align-items: center; }

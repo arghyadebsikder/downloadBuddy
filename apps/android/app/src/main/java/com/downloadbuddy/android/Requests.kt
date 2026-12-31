@@ -10,6 +10,8 @@ sealed interface Request {
         val headers: List<Pair<String, String>> = emptyList(),
         val name: String? = null,
         val source: String? = null,
+        /** The link was just read from the clipboard: it can still be changed. */
+        val pasted: Boolean = false,
     ) : Request
 
     /** A magnet link, a web link to a .torrent, or a .torrent file on the device. */
@@ -17,6 +19,8 @@ sealed interface Request {
         val url: String? = null,
         val file: Uri? = null,
         val headers: List<Pair<String, String>> = emptyList(),
+        /** It was pasted or typed here: another link can be put in instead. */
+        val changeable: Boolean = false,
     ) : Request
 
     /** The links of a page, to pick from. */

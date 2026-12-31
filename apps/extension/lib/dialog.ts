@@ -14,7 +14,7 @@ interface Pending {
 }
 
 const pending = new Map<string, Pending>();
-const SIZE = { file: { width: 560, height: 480 }, video: { width: 560, height: 500 } };
+const SIZE = { file: { width: 500, height: 620 }, video: { width: 500, height: 700 } };
 
 /** Mobile browsers have no popup windows; the download just starts. */
 export const canShowDialog = () => !MOBILE && typeof browser.windows?.create === "function";

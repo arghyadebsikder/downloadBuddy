@@ -1,7 +1,17 @@
 //! yt-dlp: ask what a page offers, and download it. Arguments always go as a list (never through a
-//! shell) and the link comes after `--`, so a link can't be mistaken for an option.
-use super::{ffmpeg, presets::Preset, proc, MediaBackend};
+//! shell) and the link comes after `--` (or on its own line of standard input), so a link can't
+//! be mistaken for an option.
+use super::{
+    ffmpeg,
+    presets::Preset,
+    proc,
+    resolver::{base_name, is_youtube},
+    sites::{self, LinkClass, Site},
+    warm::{Answer, Warm},
+    MediaBackend,
+};
 use crate::error::{BuddyError, Result};
+use crate::http::naming;
 use crate::http::task::Outcome;
 use crate::stream::run::{container, place, work_dir};
 use crate::stream::{drm_error, Progress};
@@ -464,14 +474,43 @@ pub fn map_error(stderr: &str) -> BuddyError {
     }
 }
 
-/// Asks yt-dlp about a link (one video, or a playlist when the link is one).
-pub async fn info(
+/// How long one lookup may take.
+const LOOKUP: Duration = Duration::from_secs(90);
+
+/// For lookups: YouTube's player for Apple's headset needs no JavaScript. The normal way also solves
+/// a puzzle in JavaScript, which takes most of a minute on a phone. This one takes no cookies and
+/// YouTube can refuse it, so when it fails the normal way is tried. Downloads stay on the normal
+/// way: YouTube turns down many of this one's file addresses (403).
+const QUICK: [&str; 2] = ["--extractor-args", "youtube:player_client=visionos"];
+
+/// Adds the quick way to a command: options go before the "--" that ends them.
+fn with_quick(mut args: Vec<String>) -> Vec<String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    args.splice(end..end, QUICK.map(String::from));
+    args
+}
+
+/// A failure that asking another way might not meet: not one of the network, the disk, a link
+/// yt-dlp knows nothing about or a missing tool.
+fn another_way(e: &BuddyError) -> bool {
+    !matches!(
+        e,
+        BuddyError::Timeout
+            | BuddyError::Dns
+            | BuddyError::Reset
+            | BuddyError::Throttled { .. }
+            | BuddyError::DiskFull
+    ) && !matches!(e.code().as_str(), "E_UNSUPPORTED" | "E_TOOLS_MISSING")
+}
+
+/// The lookup command without the link.
+fn info_args(
     tools: &Tools,
-    url: &str,
     cookies: Option<&Path>,
     headers: &[(String, String)],
     playlist: bool,
-) -> Result<Parsed> {
+    quick: bool,
+) -> Vec<String> {
     let mut args = tools.common();
     args.extend(["-J".into()]);
     if playlist {
@@ -480,6 +519,100 @@ pub async fn info(
         args.push("--no-playlist".into());
     }
     add_request_options(&mut args, cookies, headers);
+    if quick {
+        args = with_quick(args);
+    }
+    args
+}
+
+/// The same, for a yt-dlp that reads the link from its input.
+fn waiting_args(mut args: Vec<String>) -> Vec<String> {
+    args.extend(["--batch-file".into(), "-".into()]);
+    args
+}
+
+/// Starts a yt-dlp that waits for the next ordinary lookup: one video, no cookies or headers.
+pub fn prepare(tools: &Tools, warm: &Warm) {
+    if tools.backend.is_none() {
+        let args = waiting_args(info_args(tools, None, &[], false, true));
+        warm.prepare(&tools.ytdlp, &args);
+    }
+}
+
+/// The lookup by the yt-dlp that is already waiting, when there is one for these arguments.
+/// None: do it the normal way.
+async fn ask_waiting(
+    warm: &Warm,
+    tools: &Tools,
+    args: &[String],
+    url: &str,
+) -> Option<Result<Parsed>> {
+    // It reads one link per line, and a character outside ASCII could be read wrongly.
+    if !url.is_ascii() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let args = waiting_args(args.to_vec());
+    let found = match warm.ask(&tools.ytdlp, &args, url, LOOKUP).await? {
+        Answer::TimedOut => Some(Err(BuddyError::Timeout)),
+        Answer::Done(out) if out.status.success() => parse_json(&out.stdout, url).ok().map(Ok),
+        Answer::Done(out) => {
+            // Without a word from yt-dlp about the link, something else went wrong.
+            let said = String::from_utf8_lossy(&out.stderr);
+            said.contains("ERROR:").then(|| Err(map_error(&said)))
+        }
+    };
+    warm.prepare(&tools.ytdlp, &args); // for the next one
+    found
+}
+
+/// A page of no known video site can hold a YouTube video, and a Reddit or X post can point to one.
+/// The other video sites show their own.
+fn may_lead_to_youtube(url: &str) -> bool {
+    if sites::classify(url) == LinkClass::Other {
+        return true;
+    }
+    let site = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().and_then(sites::site_of));
+    matches!(site, Some(Site::Reddit | Site::Twitter))
+}
+
+/// Asks yt-dlp about a link (one video, or a playlist when the link is one).
+pub async fn info(
+    tools: &Tools,
+    url: &str,
+    cookies: Option<&Path>,
+    headers: &[(String, String)],
+    playlist: bool,
+    warm: Option<&Warm>,
+) -> Result<Parsed> {
+    // It only changes how YouTube is asked, so every site's lookup carries it and the waiting
+    // program fits them all.
+    let quick = !playlist && cookies.is_none();
+    let args = info_args(tools, cookies, headers, playlist, quick);
+    let youtube = is_youtube(url) || may_lead_to_youtube(url);
+    match look_up(tools, url, args, cookies, warm).await {
+        Err(e) if quick && youtube && another_way(&e) => {
+            let args = info_args(tools, cookies, headers, playlist, false);
+            look_up(tools, url, args, cookies, None).await
+        }
+        found => found,
+    }
+}
+
+/// One lookup run.
+async fn look_up(
+    tools: &Tools,
+    url: &str,
+    mut args: Vec<String>,
+    cookies: Option<&Path>,
+    warm: Option<&Warm>,
+) -> Result<Parsed> {
+    if let Some(w) = warm.filter(|_| tools.backend.is_none() && cookies.is_none()) {
+        if let Some(found) = ask_waiting(w, tools, &args, url).await {
+            return found;
+        }
+    }
     args.push("--".into());
     args.push(url.into());
     if let Some(b) = &tools.backend {
@@ -487,7 +620,7 @@ pub async fn info(
         return parse_json(out.as_bytes(), url);
     }
     let out = tokio::time::timeout(
-        Duration::from_secs(90),
+        LOOKUP,
         proc::command(&tools.ytdlp)
             .args(&args)
             .stdout(Stdio::piped())
@@ -524,7 +657,7 @@ async fn backend_info(b: Arc<dyn MediaBackend>, args: Vec<String>) -> Result<Str
     let pid = format!("info-{}", uuid::Uuid::new_v4().simple());
     let mut guard = CancelOnDrop(b.clone(), Some(pid.clone()));
     let run = tokio::task::spawn_blocking(move || b.info(&pid, args));
-    let r = tokio::time::timeout(Duration::from_secs(90), run)
+    let r = tokio::time::timeout(LOOKUP, run)
         .await
         .map_err(|_| BuddyError::Timeout)?
         .map_err(|e| BuddyError::Other(e.to_string()))?;
@@ -630,6 +763,19 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
         "after_move:%(filepath)s".into(),
         saved_file(j).to_string_lossy().into_owned(),
     ]);
+    if !j.spec.live {
+        // The link may have been added before anything knew whether it is live (see
+        // `run_download`). Neither print makes this a dry run: both come with the download.
+        a.extend(["--print".into(), "before_dl:BUDDYLIVE %(is_live)s".into()]);
+    }
+    if unnamed(&j.spec) {
+        a.extend([
+            "--print-to-file".into(),
+            // As JSON: a title can hold line breaks.
+            "before_dl:%(title)j".into(),
+            title_file(j).to_string_lossy().into_owned(),
+        ]);
+    }
     a.extend([
         "--concurrent-fragments".into(),
         j.connections.clamp(1, 16).to_string(),
@@ -723,11 +869,70 @@ pub fn download_args(j: &MediaJob, cookies: Option<&Path>) -> Vec<String> {
 
 /// Where yt-dlp writes the path of the finished file for this download.
 fn saved_file(j: &MediaJob) -> PathBuf {
+    note_file(j, "saved")
+}
+
+/// Where it writes the video's title, for a download that was added without one.
+fn title_file(j: &MediaJob) -> PathBuf {
+    note_file(j, "title")
+}
+
+fn note_file(j: &MediaJob, kind: &str) -> PathBuf {
     j.data_dir
         .clone()
         .unwrap_or_else(std::env::temp_dir)
         .join("tmp")
-        .join(format!("{}.saved", j.id))
+        .join(format!("{}.{kind}", j.id))
+}
+
+/// Added before anything knew the title, so it is saved as "video" until yt-dlp says it.
+fn unnamed(spec: &MediaSpec) -> bool {
+    spec.title.as_deref().is_none_or(|t| t.trim().is_empty())
+}
+
+/// The title yt-dlp wrote, on one line. The first: a post with several videos saves the first.
+fn read_title(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let title: String = serde_json::from_str(text.lines().next()?).ok()?;
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+/// Gives a finished file that was saved as "video" its real title, subtitle files with it.
+/// Returns the name it has now.
+fn retitle(j: &MediaJob, name: String, since: std::time::SystemTime) -> String {
+    let (Some(title), Some((stem, ext))) = (read_title(&title_file(j)), name.rsplit_once('.'))
+    else {
+        return name;
+    };
+    let wanted = format!("{}.{ext}", base_name(Some(&title), stem));
+    if wanted == name {
+        return name;
+    }
+    let new = naming::unique_path(&j.dir, &wanted);
+    let Some(new_name) = new.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return name;
+    };
+    if std::fs::rename(j.dir.join(&name), &new).is_err() {
+        return name;
+    }
+    let new_stem = new_name.rsplit_once('.').map_or(&*new_name, |(s, _)| s);
+    for f in std::fs::read_dir(&j.dir).into_iter().flatten().flatten() {
+        let n = f.file_name().to_string_lossy().into_owned();
+        let Some(rest) = n.strip_prefix(&format!("{stem}.")) else {
+            continue;
+        };
+        let subtitle = [".vtt", ".srt", ".ass"].iter().any(|e| rest.ends_with(e));
+        let fresh = f
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t >= since);
+        let to = j.dir.join(format!("{new_stem}.{rest}"));
+        if subtitle && fresh && !to.exists() {
+            let _ = std::fs::rename(f.path(), to);
+        }
+    }
+    new_name
 }
 
 /// What the file written by `--print-to-file` says: the last path in it.
@@ -785,12 +990,34 @@ pub fn parse_progress(line: &str) -> Option<Prog> {
     Some(Prog { downloaded, total })
 }
 
-pub async fn run_download(job: MediaJob, cancel: CancellationToken) -> Outcome {
-    let run = if job.spec.live {
+pub async fn run_download(mut job: MediaJob, cancel: CancellationToken) -> Outcome {
+    let since = std::time::SystemTime::now() - Duration::from_secs(5);
+    // A recording on disk that an earlier run of this download made, after finding it to be live,
+    // and didn't get to save. (Another's under the same name is none of its business.)
+    let work = work_dir(&job.dir, &job.file_name);
+    let mine = work.join(format!("{}.live", job.id));
+    job.spec.live |= mine.is_file() && recording(&work).is_some();
+    let mut run = if job.spec.live {
         record(&job, &cancel).await
     } else {
-        run_inner(&job, &cancel).await
+        match run_inner(&job, &cancel).await {
+            Ok(Ran::Ended(saved)) => Ok(saved),
+            // Added before the lookup could say so: record it the live way, under the same name.
+            Ok(Ran::Live) => {
+                job.spec.live = true;
+                job.prog.bytes.store(0, Relaxed);
+                job.prog.est.store(0, Relaxed);
+                let _ = std::fs::create_dir_all(&work);
+                let _ = std::fs::write(&mine, b"");
+                record(&job, &cancel).await
+            }
+            Err(e) => Err(e),
+        }
     };
+    if unnamed(&job.spec) {
+        run = run.map(|saved| saved.map(|(name, size)| (retitle(&job, name, since), size)));
+    }
+    let _ = std::fs::remove_file(title_file(&job));
     match run {
         Ok(Some((file_name, size))) => Outcome::Completed {
             file_name,
@@ -888,7 +1115,15 @@ fn recording(work: &Path) -> Option<(PathBuf, u64)> {
         .max_by_key(|r| r.1)
 }
 
-async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(String, u64)>> {
+/// How an ordinary (not live) download ran.
+enum Ran {
+    /// The saved file's name and size, or None when cancelled.
+    Ended(Option<(String, u64)>),
+    /// It is a live stream and has to be recorded instead.
+    Live,
+}
+
+async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Ran> {
     // Without it yt-dlp leaves the picture and the sound as two files and can't make MP3.
     if j.tools.ffmpeg.is_none() && j.tools.backend.is_none() {
         return Err(BuddyError::Coded(
@@ -896,8 +1131,18 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
             "This needs FFmpeg. Install it in Settings > Media, then press Retry.".into(),
         ));
     }
-    let Some(file) = fetch(j, cancel).await? else {
-        return Ok(None);
+    let since = std::time::SystemTime::now() - Duration::from_secs(5);
+    let file = match fetch(j, cancel).await? {
+        Fetched::File(f) => f,
+        Fetched::Stopped => return Ok(Ran::Ended(None)),
+        Fetched::Live => {
+            let stem = j
+                .file_name
+                .rsplit_once('.')
+                .map_or(&*j.file_name, |(s, _)| s);
+            drop_partials(&j.dir, stem, since);
+            return Ok(Ran::Live);
+        }
     };
     let path = file.ok_or_else(|| {
         BuddyError::Other(
@@ -909,11 +1154,46 @@ async fn run_inner(j: &MediaJob, cancel: &CancellationToken) -> Result<Option<(S
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(Some((name, size)))
+    Ok(Ran::Ended(Some((name, size))))
+}
+
+/// Is this one of yt-dlp's half-written files for `stem`: "stem.mp4.part",
+/// "stem.f137.mp4.part-Frag3", "stem.mp4.ytdl"? Not one of "stem.2024.mp4".
+fn partial_of(name: &str, stem: &str) -> bool {
+    let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('.').collect();
+    let format = |p: &str| p.starts_with('f') && p.bytes().any(|b| b.is_ascii_digit());
+    match parts
+        .iter()
+        .position(|p| *p == "ytdl" || *p == "part" || p.starts_with("part-"))
+    {
+        Some(1) => true,
+        Some(2) => format(parts[0]),
+        _ => false,
+    }
+}
+
+/// Removes the half-written files of a run that was stopped to record instead.
+fn drop_partials(dir: &Path, stem: &str, since: std::time::SystemTime) {
+    if stem.is_empty() {
+        return;
+    }
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let partial = partial_of(&f.file_name().to_string_lossy(), stem);
+        let fresh = f
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t >= since);
+        if partial && fresh {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
 }
 
 /// Runs the download command once.
-async fn fetch(j: &MediaJob, cancel: &CancellationToken) -> Result<Saved> {
+async fn fetch(j: &MediaJob, cancel: &CancellationToken) -> Result<Fetched> {
     // The browser's cookies for this one download, in a file only this user can read.
     let cookie_header = j
         .headers
@@ -942,12 +1222,22 @@ async fn fetch(j: &MediaJob, cancel: &CancellationToken) -> Result<Saved> {
         let _ = std::fs::create_dir_all(d);
     }
     let _ = std::fs::remove_file(&saved);
+    let _ = std::fs::remove_file(title_file(j));
     let started = std::time::SystemTime::now() - Duration::from_secs(5);
     j.prog.set_stage(Some("Starting..."));
-    let mut out = match &j.tools.backend {
-        Some(b) => download_with(b.clone(), j, args, cancel).await,
-        None => download_process(j, &args, cancel).await,
+    // Also cancelled from here, as soon as a video that wasn't marked live says it is.
+    let stop = cancel.child_token();
+    let lines = Lines {
+        live: (!j.spec.live).then(|| stop.clone()),
+        ..Default::default()
     };
+    let mut out = match &j.tools.backend {
+        Some(b) => download_with(b.clone(), j, args, &stop, lines).await,
+        None => download_process(j, &args, &stop, lines).await,
+    };
+    if stop.is_cancelled() && !cancel.is_cancelled() && !matches!(out, Ok(Some(_))) {
+        return Ok(Fetched::Live);
+    }
     // yt-dlp finished without telling us the file: read the file it wrote, then look in the folder.
     if let Ok(Some(None)) = out {
         let stem = j
@@ -965,7 +1255,17 @@ async fn fetch(j: &MediaJob, cancel: &CancellationToken) -> Result<Saved> {
         out = Ok(Some(named));
     }
     let _ = std::fs::remove_file(&saved);
-    out
+    out.map(|o| o.map_or(Fetched::Stopped, Fetched::File))
+}
+
+/// How one run of the download command ended.
+enum Fetched {
+    /// Cancelled.
+    Stopped,
+    /// A download not marked live turned out to be: it was stopped at once.
+    Live,
+    /// Finished, with the file's path when it could be found.
+    File(Option<String>),
 }
 
 /// What yt-dlp's output lines have told us so far.
@@ -974,6 +1274,8 @@ struct Lines {
     file: Option<String>,
     base: u64,
     last: u64,
+    /// Cancelled when yt-dlp says the video is live, for a download that didn't know.
+    live: Option<CancellationToken>,
 }
 
 impl Lines {
@@ -990,6 +1292,10 @@ impl Lines {
             prog.set_stage(None);
         } else if let Some(f) = l.strip_prefix("BUDDYFILE ") {
             self.file = Some(f.trim().to_string());
+        } else if l.trim() == "BUDDYLIVE True" {
+            if let Some(stop) = &self.live {
+                stop.cancel();
+            }
         }
     }
 }
@@ -1002,9 +1308,10 @@ async fn download_with(
     j: &MediaJob,
     args: Vec<String>,
     cancel: &CancellationToken,
+    lines: Lines,
 ) -> Result<Saved> {
     let pid = j.id.to_string();
-    let lines = Arc::new(Mutex::new(Lines::default()));
+    let lines = Arc::new(Mutex::new(lines));
     let (l, prog, run_b, run_pid) = (lines.clone(), j.prog.clone(), b.clone(), pid.clone());
     let mut run = tokio::task::spawn_blocking(move || {
         let on_line = move |line: &str| l.lock().unwrap().read(line, &prog);
@@ -1033,6 +1340,7 @@ async fn download_process(
     j: &MediaJob,
     args: &[String],
     cancel: &CancellationToken,
+    mut lines: Lines,
 ) -> Result<Saved> {
     let mut child = proc::command(&j.tools.ytdlp)
         .args(args)
@@ -1048,7 +1356,7 @@ async fn download_process(
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut err = BufReader::new(child.stderr.take().unwrap());
     let (mut out_buf, mut err_buf) = (Vec::<u8>::new(), Vec::<u8>::new());
-    let (mut tail, mut lines) = (Vec::<String>::new(), Lines::default());
+    let mut tail = Vec::<String>::new();
     let (mut out_open, mut err_open) = (true, true);
     let text = |b: &mut Vec<u8>| {
         let t = String::from_utf8_lossy(b).trim_end().to_string();
@@ -1198,6 +1506,95 @@ mod tests {
         );
     }
 
+    /// A yt-dlp whose quick way fails with `refusal`; it notes which way each run went.
+    struct Picky {
+        refusal: &'static str,
+        ran: Mutex<Vec<bool>>,
+    }
+
+    impl Picky {
+        fn new(refusal: &'static str) -> Arc<Picky> {
+            Arc::new(Picky {
+                refusal,
+                ran: Default::default(),
+            })
+        }
+
+        fn quick(&self, args: &[String]) -> bool {
+            let end = args.iter().position(|a| a == "--").unwrap();
+            let quick = args[..end].windows(2).any(|w| w == QUICK);
+            self.ran.lock().unwrap().push(quick);
+            quick
+        }
+
+        fn ran(&self) -> Vec<bool> {
+            std::mem::take(&mut self.ran.lock().unwrap())
+        }
+    }
+
+    impl MediaBackend for Picky {
+        fn info(&self, _: &str, args: Vec<String>) -> std::result::Result<String, String> {
+            if self.quick(&args) {
+                Err(self.refusal.into())
+            } else {
+                Ok(r#"{"id":"1","title":"Found","formats":[]}"#.into())
+            }
+        }
+        fn download(
+            &self,
+            _: &str,
+            _: Vec<String>,
+            _: Box<dyn Fn(&str) + Send + Sync>,
+        ) -> super::super::MediaExit {
+            unreachable!("these tests only look up")
+        }
+        fn cancel(&self, _: &str) {}
+    }
+
+    fn picky_tools(b: &Arc<Picky>) -> Tools {
+        let b: Arc<dyn MediaBackend> = b.clone();
+        Tools::find(None, Some(&b)).unwrap()
+    }
+
+    const YOUTUBE: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+
+    #[tokio::test]
+    async fn a_youtube_lookup_tries_the_way_without_javascript_first() {
+        let b = Picky::new("ERROR: [youtube] jNQXAC9IVRw: This video is unavailable");
+        let tools = picky_tools(&b);
+        let found = info(&tools, YOUTUBE, None, &[], false, None).await.unwrap();
+        assert!(matches!(found, Parsed::Media(m) if m.title == "Found"));
+        assert_eq!(b.ran(), [true, false]);
+        // Cookies and playlists go the normal way at once.
+        let cookies = Path::new("cookies.txt");
+        info(&tools, YOUTUBE, Some(cookies), &[], false, None)
+            .await
+            .unwrap();
+        info(&tools, YOUTUBE, None, &[], true, None).await.unwrap();
+        assert_eq!(b.ran(), [false, false]);
+        // Another video site isn't asked twice; a page that could hold a YouTube video is.
+        let other = info(&tools, "https://vimeo.com/1", None, &[], false, None).await;
+        assert!(other.is_err());
+        assert_eq!(b.ran(), [true]);
+        for page in [
+            "https://blog.example/post",
+            "https://www.reddit.com/r/videos/comments/abc/a_title/",
+            "https://x.com/nasa/status/12345",
+        ] {
+            info(&tools, page, None, &[], false, None).await.unwrap();
+            assert_eq!(b.ran(), [true, false], "{page}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_failure_is_not_tried_another_way() {
+        let b = Picky::new("ERROR: unable to download webpage: The read operation timed out");
+        let tools = picky_tools(&b);
+        let e = info(&tools, YOUTUBE, None, &[], false, None).await;
+        assert_eq!(e, Err(BuddyError::Timeout));
+        assert_eq!(b.ran(), [true]);
+    }
+
     #[test]
     fn download_command_is_a_list_with_the_link_last() {
         let job = MediaJob {
@@ -1237,6 +1634,13 @@ mod tests {
         assert!(a.contains(&"--embed-subs".to_string()));
         assert!(a.contains(&"--referer".to_string()));
         assert!(a.windows(2).any(|w| w == ["--concurrent-fragments", "8"]));
+        // Asked to say whether it is live, and (added without a title) what it is called.
+        assert!(a
+            .windows(2)
+            .any(|w| w == ["--print", "before_dl:BUDDYLIVE %(is_live)s"]));
+        assert!(a
+            .windows(2)
+            .any(|w| w == ["--print-to-file", "before_dl:%(title)j"]));
 
         let mut job = job;
         job.spec.format_id = Some("396".into());
@@ -1246,6 +1650,7 @@ mod tests {
 
         job.spec.format_id = None;
         job.spec.live = true;
+        job.spec.title = Some("My video".into());
         let a = download_args(&job, None);
         assert!(a.contains(&crate::media::presets::Preset::P720.live_selector()));
         assert!(a.windows(2).any(|w| w == ["--downloader", "m3u8:ffmpeg"]));
@@ -1253,6 +1658,305 @@ mod tests {
         assert!(!a
             .iter()
             .any(|x| x == "--embed-subs" || x == "--merge-output-format"));
+        assert!(!a.iter().any(|x| x.starts_with("before_dl:")));
+    }
+
+    /// Stands in for yt-dlp.exe at a lookup: `waiting` runs when a link arrives on its input,
+    /// `direct` when there is none (the normal run).
+    fn lookup_program(dir: &Path, name: &str, waiting: &str, direct: &str) -> Tools {
+        #[cfg(windows)]
+        let (path, script) = (
+            dir.join(format!("{name}.cmd")),
+            [
+                "@echo off",
+                "set url=",
+                "set /p url=",
+                "if defined url goto waiting",
+                direct,
+                "exit /b 0",
+                ":waiting",
+                waiting,
+            ]
+            .join("\r\n"),
+        );
+        #[cfg(unix)]
+        let (path, script) = (
+            dir.join(format!("{name}.sh")),
+            format!("#!/bin/sh\nurl=\nread url\nif [ -n \"$url\" ]; then\n{waiting}\nelse\n{direct}\nfi\n"),
+        );
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Tools {
+            ytdlp: path,
+            ffmpeg: None,
+            deno: None,
+            backend: None,
+        }
+    }
+
+    /// A line of a fake script that prints the answer for a video with this title.
+    fn answer(title: &str) -> String {
+        let json = format!(r#"{{"id":"1","title":"{title}","formats":[]}}"#);
+        if cfg!(windows) {
+            format!("echo {json}")
+        } else {
+            format!("echo '{json}'")
+        }
+    }
+
+    async fn title_of(
+        tools: &Tools,
+        warm: &Warm,
+        url: &str,
+        cookies: Option<&Path>,
+    ) -> Result<String> {
+        match info(tools, url, cookies, &[], false, Some(warm)).await? {
+            Parsed::Media(m) => Ok(m.title),
+            Parsed::Playlist(p) => Ok(p.title),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lookup_uses_the_waiting_program_when_it_can() {
+        let d = tempfile::tempdir().unwrap();
+        let tools = lookup_program(d.path(), "ok", &answer("waiting"), &answer("direct"));
+        let warm = Warm::default();
+        let url = "https://www.youtube.com/watch?v=a&t=1";
+        let title = title_of(&tools, &warm, url, None).await;
+        assert_eq!(title.unwrap(), "direct", "none was started");
+        prepare(&tools, &warm);
+        // Another one is started for the next lookup, and so on.
+        for _ in 0..2 {
+            let title = title_of(&tools, &warm, url, None).await;
+            assert_eq!(title.unwrap(), "waiting");
+        }
+        // A cookie file, or a link that can't go on one line as it is: the normal way.
+        let cookies = d.path().join("c.txt");
+        let title = title_of(&tools, &warm, url, Some(&cookies)).await;
+        assert_eq!(title.unwrap(), "direct");
+        let title = title_of(&tools, &warm, "https://h/a b", None).await;
+        assert_eq!(title.unwrap(), "direct");
+        warm.close().await;
+
+        // What it says about the link counts: the program isn't run a second time.
+        let tools = lookup_program(
+            d.path(),
+            "no",
+            if cfg!(windows) {
+                "echo ERROR: Unsupported URL 1>&2\r\nexit /b 1"
+            } else {
+                "echo 'ERROR: Unsupported URL' >&2; exit 1"
+            },
+            &answer("direct"),
+        );
+        let warm = Warm::default();
+        prepare(&tools, &warm);
+        let got = title_of(&tools, &warm, url, None).await;
+        assert_eq!(got.unwrap_err().code(), "E_UNSUPPORTED");
+        warm.close().await;
+
+        // One that breaks without a word about the link is passed over.
+        let broken = if cfg!(windows) { "exit /b 3" } else { "exit 3" };
+        let tools = lookup_program(d.path(), "broken", broken, &answer("direct"));
+        let warm = Warm::default();
+        prepare(&tools, &warm);
+        let title = title_of(&tools, &warm, url, None).await;
+        assert_eq!(title.unwrap(), "direct");
+        warm.close().await;
+    }
+
+    #[test]
+    fn only_this_names_half_written_files_are_its_partials() {
+        for name in [
+            "Show.mp4.part",
+            "Show.mp4.ytdl",
+            "Show.f137.mp4.part",
+            "Show.fhls-1080p.mp4.part-Frag3",
+            "Show.f1.mp4.part-Frag3.part",
+        ] {
+            assert!(partial_of(name, "Show"), "{name}");
+        }
+        for name in [
+            "Show.mp4",
+            "Show.en.vtt",
+            "Show.2024.mp4.part",
+            "Show.final.mp4.part",
+            "Show.2.f137.mp4.part",
+            "Shows.mp4.part",
+        ] {
+            assert!(!partial_of(name, "Show"), "{name}");
+        }
+    }
+
+    /// A download that was added without a title, with nothing to run it.
+    fn unnamed_job(dir: &Path) -> MediaJob {
+        MediaJob {
+            id: DownloadId::new_v4(),
+            url: "https://site/v".into(),
+            spec: MediaSpec::default(),
+            dir: dir.into(),
+            file_name: "video.mp4".into(),
+            headers: vec![],
+            tools: Tools {
+                ytdlp: "no-such-program-anywhere".into(),
+                ffmpeg: Some("ffmpeg".into()),
+                deno: None,
+                backend: None,
+            },
+            data_dir: Some(dir.join("data")),
+            rate: None,
+            connections: 1,
+            prog: Default::default(),
+            ffmpeg: None,
+            ffmpeg_env: vec![],
+            finish: Default::default(),
+        }
+    }
+
+    #[test]
+    fn the_real_title_is_one_line_and_writes_over_no_subtitles() {
+        let d = tempfile::tempdir().unwrap();
+        let job = unnamed_job(d.path());
+        let since = std::time::SystemTime::now() - Duration::from_secs(5);
+        std::fs::create_dir_all(d.path().join("data/tmp")).unwrap();
+        // What `--print-to-file before_dl:%(title)j` writes, for each video of a post.
+        std::fs::write(
+            title_file(&job),
+            "\"Two\\nlines \\u00e9 \\ud83d\\ude00\"\r\n\"The second video\"\r\n",
+        )
+        .unwrap();
+        for (name, text) in [
+            ("video.mp4", "picture"),
+            ("video.en.vtt", "new"),
+            ("video.de.vtt", "neu"),
+            ("Two lines \u{e9} \u{1F600}.en.vtt", "kept"),
+        ] {
+            std::fs::write(d.path().join(name), text).unwrap();
+        }
+        let name = retitle(&job, "video.mp4".into(), since);
+        assert_eq!(name, "Two lines \u{e9} \u{1F600}.mp4");
+        let read = |n: &str| std::fs::read_to_string(d.path().join(n)).unwrap();
+        assert_eq!(read("Two lines \u{e9} \u{1F600}.en.vtt"), "kept");
+        assert_eq!(read("Two lines \u{e9} \u{1F600}.de.vtt"), "neu");
+        assert_eq!(read("video.en.vtt"), "new");
+    }
+
+    #[tokio::test]
+    async fn its_own_recording_left_by_a_crash_is_saved_though_not_marked_live() {
+        let d = tempfile::tempdir().unwrap();
+        let job = unnamed_job(d.path());
+        let work = work_dir(d.path(), "video.mp4");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("rec.mp4.part"), b"from before").unwrap();
+        std::fs::write(work.join(format!("{}.live", job.id)), b"").unwrap();
+        let out = run_download(job, CancellationToken::new()).await;
+        let Outcome::Completed {
+            file_name, size, ..
+        } = out
+        else {
+            panic!("not saved")
+        };
+        assert_eq!((file_name.as_str(), size), ("video.ts", 11));
+        assert!(!work.exists());
+    }
+
+    /// Stands in for yt-dlp.exe: says the video is live and hangs, leaving a half-written file.
+    /// Run again, it "records" until it is stopped.
+    fn live_program(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let p = dir.join("fake.cmd");
+            let script = [
+                "@echo off",
+                "if exist \"%~dp0ran\" goto again",
+                "type nul > \"%~dp0ran\"",
+                "<nul set /p=half> \"%~dp0Show.f1.mp4.part\"",
+                "echo BUDDYLIVE True",
+                "ping -n 30 127.0.0.1 >nul",
+                "exit /b 1",
+                ":again",
+                "<nul set /p=recorded> \"%~dp0Show.mp4.buddyparts\\rec.mp4.part\"",
+                "ping -n 30 127.0.0.1 >nul",
+            ];
+            std::fs::write(&p, script.join("\r\n")).unwrap();
+            p
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("fake.sh");
+            let script = [
+                "#!/bin/sh",
+                "d=\"$(dirname \"$0\")\"",
+                "if [ -e \"$d/ran\" ]; then",
+                "  printf recorded > \"$d/Show.mp4.buddyparts/rec.mp4.part\"",
+                "else",
+                "  : > \"$d/ran\"",
+                "  printf half > \"$d/Show.f1.mp4.part\"",
+                "  echo 'BUDDYLIVE True'",
+                "fi",
+                "sleep 30",
+            ];
+            std::fs::write(&p, script.join("\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+    }
+
+    #[tokio::test]
+    async fn a_program_run_that_turns_out_live_is_recorded_instead() {
+        let d = tempfile::tempdir().unwrap();
+        let job = MediaJob {
+            id: DownloadId::new_v4(),
+            url: "https://site/live".into(),
+            spec: MediaSpec {
+                title: Some("Show".into()),
+                ..Default::default()
+            },
+            dir: d.path().into(),
+            file_name: "Show.mp4".into(),
+            headers: vec![],
+            tools: Tools {
+                ytdlp: live_program(d.path()),
+                ffmpeg: Some("ffmpeg".into()),
+                deno: None,
+                backend: None,
+            },
+            data_dir: Some(d.path().join("data")),
+            rate: None,
+            connections: 1,
+            prog: Default::default(),
+            ffmpeg: None, // so the recording is kept as it is
+            ffmpeg_env: vec![],
+            finish: Default::default(),
+        };
+        let (prog, finish) = (job.prog.clone(), job.finish.clone());
+        let run = tokio::spawn(run_download(job, CancellationToken::new()));
+        let work = work_dir(d.path(), "Show.mp4");
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !(prog.live.load(Relaxed) && recording(&work).is_some_and(|r| r.1 == 8)) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("never recorded");
+        assert!(!d.path().join("Show.f1.mp4.part").exists());
+        finish.cancel(); // "Stop recording"
+        let out = tokio::time::timeout(Duration::from_secs(20), run)
+            .await
+            .unwrap()
+            .unwrap();
+        let Outcome::Completed {
+            file_name, size, ..
+        } = out
+        else {
+            panic!("not saved")
+        };
+        assert_eq!((file_name.as_str(), size), ("Show.ts", 8));
     }
 }
 

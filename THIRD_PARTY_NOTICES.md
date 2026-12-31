@@ -12,6 +12,12 @@ Download Buddy is built with these, each under its own license.
 | youtubedl-android (with Python, QuickJS, FFmpeg) | yt-dlp on Android | GPL v3 | https://github.com/JunkFood02/youtubedl-android |
 | JNA | Kotlin to Rust calls (Android) | Apache 2.0 or LGPL 2.1 | https://github.com/java-native-access/jna |
 
+## Font
+
+The apps' text is set in Figtree, packed with them: Copyright 2022 The Figtree Project Authors
+(https://github.com/erikdkennedy/figtree), licensed under the SIL Open Font License, Version 1.1
+([full text](docs/licenses/Figtree-OFL.txt)).
+
 ## Libraries
 
 Rust: Tauri, Tokio, reqwest, rustls, librqbit, axum, rusqlite (SQLite), keyring, UniFFI and others,

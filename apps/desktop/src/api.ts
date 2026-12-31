@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Finished, AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, MediaSpec, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction } from "./types";
+import type { Finished, AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, LinkClass, MediaSpec, Preview, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction } from "./types";
 
 export const api = {
   probeUrl: (url: string, dir?: string, headers?: [string, string][]) => invoke<ProbeInfo>("probe_url", { url, dir, headers }),
@@ -25,6 +25,10 @@ export const api = {
   mediaAdd: (url: string, spec: MediaSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string>("media_add", { url, spec, ...o }),
   mediaAddPlaylist: (entries: [string, string][], spec: MediaSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string[]>("media_add_playlist", { entries, spec, ...o }),
   streamAdd: (url: string, spec: StreamSpec, o: { headers?: [string, string][]; dir?: string; source?: string } = {}) => invoke<string>("stream_add", { url, spec, ...o }),
+  linkClass: (url: string) => invoke<LinkClass>("link_class", { url }),
+  mediaPreview: (url: string, headers?: [string, string][]) => invoke<Preview>("media_preview", { url, headers }),
+  mediaWarm: () => invoke<void>("media_warm"),
+  freeSpace: (dir: string) => invoke<number | null>("free_space", { dir }),
   stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   stopSeeding: (ids: string[]) => invoke<void>("stop_seeding", { ids }),
   toolsStatus: () => invoke<ToolStatus[]>("tools_status"),

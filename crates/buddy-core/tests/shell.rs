@@ -391,6 +391,292 @@ async fn stopping_a_live_recording_from_a_media_backend_keeps_it() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
+/// A yt-dlp that finds out what a video is only once it runs: a link ending "live" says so (and
+/// leaves a half-written file behind until it is stopped), any other is downloaded.
+#[derive(Default)]
+struct SaysIfLive {
+    args: Mutex<Vec<Vec<String>>>,
+    lookups: Mutex<u32>,
+    stop: std::sync::atomic::AtomicBool,
+    /// The title it reports to a download that asked for one.
+    title: &'static str,
+}
+
+impl MediaBackend for SaysIfLive {
+    fn info(&self, _: &str, args: Vec<String>) -> Result<String, String> {
+        *self.lookups.lock().unwrap() += 1;
+        let url = args.last().unwrap();
+        if url.ends_with("secret") {
+            return Err("ERROR: Sign in to confirm your age".into());
+        }
+        Ok(
+            serde_json::json!({ "id": "x", "title": "A clip", "is_live": url.ends_with("live"),
+            "formats": [{ "format_id": "1", "ext": "mp4", "height": 360 }] })
+            .to_string(),
+        )
+    }
+    fn download(
+        &self,
+        _: &str,
+        args: Vec<String>,
+        on_line: Box<dyn Fn(&str) + Send + Sync>,
+    ) -> MediaExit {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.stop.store(false, SeqCst);
+        self.args.lock().unwrap().push(args.clone());
+        let at = |flag: &str| {
+            args.iter()
+                .position(|a| a == flag)
+                .map(|i| args[i + 1].clone())
+        };
+        let dir = std::path::PathBuf::from(at("-P").unwrap());
+        let out = at("-o").unwrap();
+        if let Some(file) = at("before_dl:%(title)j") {
+            let json = serde_json::to_string(self.title).unwrap();
+            std::fs::write(file, format!("{json}\n")).unwrap();
+        }
+        let wait = || {
+            for _ in 0..500 {
+                if self.stop.load(SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            MediaExit {
+                exit_code: 1,
+                stderr_tail: String::new(),
+            }
+        };
+        if args.iter().any(|a| a == "--hls-use-mpegts") {
+            std::fs::write(dir.join(out.replace("%(ext)s", "mp4.part")), b"recorded").unwrap();
+            return wait();
+        }
+        if args.last().unwrap().ends_with("live") {
+            std::fs::write(dir.join(out.replace("%(ext)s", "f1.mp4.part")), b"half").unwrap();
+            on_line("BUDDYLIVE True");
+            return wait();
+        }
+        on_line("BUDDYLIVE False");
+        let path = dir.join(out.replace("%(ext)s", "mp4"));
+        std::fs::write(&path, b"0123456789").unwrap();
+        if args.iter().any(|a| a == "--write-subs") {
+            std::fs::write(dir.join(out.replace("%(ext)s", "en.vtt")), b"words").unwrap();
+        }
+        on_line(&format!("BUDDYFILE {}", path.display()));
+        MediaExit {
+            exit_code: 0,
+            stderr_tail: String::new(),
+        }
+    }
+    fn cancel(&self, _: &str) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_added_before_the_lookup_that_turns_out_live_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(SaysIfLive::default());
+    let (h, mut rx) = Engine::start_with(cfg(dir.path()), Some(fake.clone()));
+    let spec = MediaSpec {
+        title: Some("Show".into()),
+        ..Default::default() // not known to be live
+    };
+    let req = resolver::media_request("https://video.invalid/live", spec, None, vec![], None);
+    let id = h.add(req).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Ok(Event::State(v)) = rx.recv().await {
+                if v.id == id && v.state == State::Downloading && v.live {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("never shown as live");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    {
+        let runs = fake.args.lock().unwrap();
+        assert_eq!(runs.len(), 2);
+        let has = |run: usize, a: &str| runs[run].iter().any(|x| x == a);
+        assert!(has(0, "before_dl:BUDDYLIVE %(is_live)s") && !has(0, "--hls-use-mpegts"));
+        assert!(has(1, "--hls-use-mpegts") && !has(1, "before_dl:BUDDYLIVE %(is_live)s"));
+    }
+    h.stop_recording(id).unwrap();
+    let v = until(&mut rx, id, State::Completed).await;
+    assert_eq!(v.file_name, "Show.ts"); // the name chosen (no FFmpeg here to make an MP4)
+    assert_eq!(v.size, Some(8));
+    // The half-written file of the first run is gone.
+    assert_eq!(names(dir.path()), ["Show.ts"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_added_without_a_title_gets_it_when_it_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(SaysIfLive {
+        title: "Real\ntitle", // some sites' titles are whole captions
+        ..Default::default()
+    });
+    let (h, mut rx) = Engine::start_with(cfg(dir.path()), Some(fake.clone()));
+    let add = |spec: MediaSpec| {
+        resolver::media_request("https://video.invalid/v", spec, None, vec![], None)
+    };
+    std::fs::write(dir.path().join("Real title.mp4"), b"another").unwrap();
+    let spec = MediaSpec {
+        subs: true,
+        ..Default::default()
+    };
+    let id = h.add(add(spec)).await.unwrap();
+    let v = until(&mut rx, id, State::Completed).await;
+    assert_eq!(v.file_name, "Real title 1.mp4"); // nothing is written over
+    assert_eq!(
+        names(dir.path()),
+        ["Real title 1.en.vtt", "Real title 1.mp4", "Real title.mp4"]
+    );
+    // One that has its title keeps it, and isn't asked for another.
+    let spec = MediaSpec {
+        title: Some("Mine".into()),
+        ..Default::default()
+    };
+    let id = h.add(add(spec)).await.unwrap();
+    assert_eq!(
+        until(&mut rx, id, State::Completed).await.file_name,
+        "Mine.mp4"
+    );
+    let last = fake.args.lock().unwrap().pop().unwrap();
+    assert!(!last.iter().any(|a| a == "before_dl:%(title)j"));
+}
+
+#[tokio::test]
+async fn videos_added_without_a_title_never_share_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(SaysIfLive::default());
+    let (h, _rx) = Engine::start_with(cfg(dir.path()), Some(fake));
+    let mut got = vec![];
+    for (link, preset) in [
+        ("a", "best"),
+        ("b", "best"),
+        ("c", "audioM4a"),
+        ("d", "best"),
+    ] {
+        let spec = MediaSpec {
+            preset: serde_json::from_value(preset.into()).unwrap(),
+            ..Default::default()
+        };
+        let url = format!("https://video.invalid/{link}");
+        let mut req = resolver::media_request(&url, spec, None, vec![], None);
+        req.start = false;
+        let id = h.add(req).await.unwrap();
+        let list = h.list().await;
+        got.push(list.iter().find(|v| v.id == id).unwrap().file_name.clone());
+    }
+    // yt-dlp names its working files after the part before the extension.
+    assert_eq!(
+        got,
+        ["video.mp4", "video 1.mp4", "video 2.m4a", "video 3.mp4"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_downloads_leftover_recording_is_not_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("Show.mp4.buddyparts");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("rec.mp4.part"), b"someone else's").unwrap();
+    let fake = Arc::new(SaysIfLive::default());
+    let (h, mut rx) = Engine::start_with(cfg(dir.path()), Some(fake));
+    let spec = MediaSpec {
+        title: Some("Show".into()),
+        ..Default::default()
+    };
+    let req = resolver::media_request("https://video.invalid/v", spec, None, vec![], None);
+    let id = h.add(req).await.unwrap();
+    let v = until(&mut rx, id, State::Completed).await;
+    assert_eq!(
+        std::fs::read(dir.path().join(&v.file_name)).unwrap(),
+        b"0123456789"
+    );
+    assert!(work.join("rec.mp4.part").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_an_untitled_recording_with_its_file_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(SaysIfLive {
+        title: "Real title",
+        ..Default::default()
+    });
+    let (h, _rx) = Engine::start_with(cfg(dir.path()), Some(fake));
+    let req = resolver::media_request(
+        "https://video.invalid/live",
+        MediaSpec::default(),
+        None,
+        vec![],
+        None,
+    );
+    let id = h.add(req).await.unwrap();
+    let rec = dir.path().join("video.mp4.buddyparts").join("rec.mp4.part");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !rec.is_file() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("never recorded");
+    h.remove(vec![id], true).unwrap();
+    // The recording is still closed and saved by its task; then it has to go too.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !names(dir.path()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("left behind: {:?}", names(dir.path())));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lookups_are_remembered_but_not_live_ones_or_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(SaysIfLive::default());
+    let (h, _rx) = Engine::start_with(cfg(dir.path()), Some(fake.clone()));
+    // A video site's page: nothing is asked of the site itself before yt-dlp.
+    let video = "https://www.youtube.com/watch?v=one";
+    let lookups = || *fake.lookups.lock().unwrap();
+    for _ in 0..2 {
+        let r = h.resolve(video, &[], false).await.unwrap();
+        assert!(matches!(r, resolver::Resolution::Media(_)), "{r:?}");
+    }
+    assert_eq!(lookups(), 1);
+    // Signed in, it may show something else.
+    let cookie = [("Cookie".to_string(), "a=1".to_string())];
+    h.resolve(video, &cookie, false).await.unwrap();
+    h.resolve(video, &cookie, false).await.unwrap();
+    assert_eq!(lookups(), 2);
+    for (url, runs) in [
+        ("https://www.youtube.com/watch?v=live", 2),
+        // Refused the quick way, a YouTube video is asked about the normal way too.
+        ("https://www.youtube.com/watch?v=secret", 4),
+    ] {
+        let before = lookups();
+        h.resolve(url, &[], false).await.unwrap();
+        h.resolve(url, &[], false).await.unwrap();
+        assert_eq!(lookups(), before + runs, "{url}");
+    }
+    h.warm_media(); // the shell's yt-dlp is left to the shell
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recording_left_by_a_crash_is_saved_not_recorded_over() {
     let dir = tempfile::tempdir().unwrap();

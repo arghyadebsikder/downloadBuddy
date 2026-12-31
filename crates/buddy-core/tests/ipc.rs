@@ -510,6 +510,33 @@ async fn video_requests_open_the_media_dialog_and_report_what_a_link_is() {
 }
 
 #[tokio::test]
+async fn a_preview_answers_with_what_the_page_says_or_with_nulls() {
+    let rig = rig(|_| {}).await;
+    let mut c = Client::connect(&rig, &rig.token).await;
+    c.line().await;
+    let mut ctx = ctx_for(&format!("{}/og", rig.base));
+    ctx["cookies"] = json!("a=1");
+    let r = c.req("media_preview", ctx).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["payload"],
+        json!({ "title": "Clip & TestBrowser/1 a=1", "uploader": null,
+                "thumbnail": "https://img.invalid/t.jpg", "class": "other" })
+    );
+    // A page that can't be reached is still an answer.
+    let r = c
+        .req("media_preview", ctx_for("http://127.0.0.1:1/watch"))
+        .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["payload"],
+        json!({ "title": null, "uploader": null, "thumbnail": null, "class": "other" })
+    );
+    let r = c.req("media_preview", ctx_for("file:///etc/passwd")).await;
+    assert_eq!(r["error"]["code"], "E_BAD_REQUEST");
+}
+
+#[tokio::test]
 async fn magnet_links_and_torrent_files_open_the_add_dialog() {
     let rig = rig(|_| {}).await;
     let mut c = Client::connect(&rig, &rig.token).await;

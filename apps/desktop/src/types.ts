@@ -252,6 +252,16 @@ export interface ToolStatus {
   downloadable: boolean;
 }
 
+/** A page that is one video, another page of a video site, or anything else (files included). */
+export type LinkClass = "video" | "videoSite" | "other";
+
+/** What a site says about a link before the full lookup: any part may be missing. */
+export interface Preview {
+  title: string | null;
+  uploader: string | null;
+  thumbnail: string | null;
+}
+
 /** A video the browser extension (or the Add dialog) wants to download. */
 export interface MediaInit {
   url: string;

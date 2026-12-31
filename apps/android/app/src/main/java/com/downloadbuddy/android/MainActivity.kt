@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
                         else -> DownloadsScreen(
                             onDetails = { screen = "details:$it" },
                             onSettings = { screen = "settings" },
-                            onAdd = { sheet = Request.Link() },
+                            onAdd = { found -> sheet = Request.Link(found.orEmpty(), pasted = found != null) },
                             onRefresh = { sheet = Request.Refresh(it) },
                         )
                     }

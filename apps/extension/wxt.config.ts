@@ -22,6 +22,8 @@ export default defineConfig({
       ...(browser === "firefox" || browser === "mobile" ? [] : ["downloads.ui"]),
     ],
     host_permissions: ["<all_urls>"],
+    // The toolbar button. The icons themselves are in public/icon/.
+    action: { default_icon: { 16: "icon/16.png", 32: "icon/32.png" } },
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {

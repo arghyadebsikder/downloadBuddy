@@ -13,7 +13,7 @@ export function FinishCountdown({ action, seconds, onCancel, onDone }: { action:
   useEffect(() => { if (left <= 0) onDone(); }, [left]);
   return (
     <Dialog title="Scheduled downloads finished" onClose={onCancel} actions={<Button variant="primary" onClick={onCancel}>Cancel</Button>}>
-      <p style={{ margin: 0 }}>{TEXT[action]} in {Math.max(0, left)} s.</p>
+      <p>{TEXT[action]} in {Math.max(0, left)} s.</p>
     </Dialog>
   );
 }

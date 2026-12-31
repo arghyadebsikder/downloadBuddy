@@ -29,7 +29,28 @@ export function pickQuality(list: Quality[], target: number): string {
 }
 
 export const qualityName = (q: Quality) =>
-  q.preset === "best" ? (q.height ? `Best quality (${q.height}p)` : "Best quality") : q.preset === "audioMp3" ? "Audio only (MP3)" : q.preset === "audioM4a" ? "Audio only (M4A)" : q.height ? `${q.height}p` : q.preset;
+  q.preset === "best" ? (q.height ? `Best, ${q.height}p` : "Best the video has") : q.preset === "audioMp3" ? "Sound only, MP3" : q.preset === "audioM4a" ? "Sound only, M4A" : q.height ? `${q.height}p` : q.preset;
+
+/** What a button or a label calls it: "1080p", "MP3", or nothing for a "best" of unknown height. */
+export const shortName = (q: Quality) => (q.preset === "audioMp3" ? "MP3" : q.preset === "audioM4a" ? "M4A" : q.height ? `${q.height}p` : "");
+
+/** The line ticked before anyone knows what the video has. */
+export const recommendedPreset = (target: number) => (target > 0 ? `p${target}` : "best");
+
+/** What is offered before the site has said what it has: the usual steps, the recommended one among them. */
+export function usualQualities(target: number): Quality[] {
+  const heights = [1080, 720, 480, 360];
+  if (target > 0 && !heights.includes(target)) heights.push(target);
+  const line = (preset: string, height: number | null = null): Quality => ({ preset, height, size: null });
+  return [line("best"), ...heights.sort((a, b) => b - a).map((h) => line(`p${h}`, h)), line("audioM4a"), line("audioMp3")];
+}
+
+/** A line picked from the usual list, as the video's real list offers it: the same one, else the closest. */
+export function closestPreset(list: Quality[], chosen: string): string {
+  if (list.some((q) => q.preset === chosen)) return chosen;
+  const height = /^p(\d+)$/.exec(chosen)?.[1];
+  return height ? pickQuality(list, Number(height)) : "best";
+}
 
 /** Pages whose address is the video's own address, by site. */
 const VIDEO_PAGE: [RegExp, RegExp][] = [
@@ -63,6 +84,20 @@ export function isVideoPage(url: string): boolean {
     }
   }
   return true; // an unknown site: the page is all there is
+}
+
+/** The video sites the app knows. */
+const VIDEO_SITES = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|twitter\.com|x\.com|vimeo\.com|dailymotion\.com|dai\.ly|twitch\.tv|reddit\.com|v\.redd\.it|soundcloud\.com)$/;
+
+/**
+ * Could this be one video's page on a known site? Asking the app about a page makes it fetch that
+ * page, so without a press on Download it is only asked about these (never a bank or a sign-in link).
+ */
+export function mayBeVideoPage(url: string): boolean {
+  const u = parse(url);
+  if (!u || !/^https?:$/.test(u.protocol) || !VIDEO_SITES.test(u.hostname) || u.pathname === "/") return false;
+  // The second test is for group videos and a profile's reels, which isVideoPage doesn't list.
+  return isVideoPage(url) || /\/(videos|reel)\/\w/.test(u.pathname);
 }
 
 /**

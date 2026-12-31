@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import { FinishedView } from "./components/FinishedView";
+import "@fontsource-variable/figtree";
 import "./styles/tokens.css";
 import "./styles/app.css";
 

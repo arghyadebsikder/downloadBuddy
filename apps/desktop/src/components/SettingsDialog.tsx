@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { api, errText } from "../api";
 import { msg } from "../messages";
 import { useDownloads } from "../store";
-import { browserName } from "../browsers";
 import { CHOICES, LABEL } from "../media";
 import type { BrowserRow, Preset, Settings } from "../types";
 import { ToolsPanel } from "./ToolsPanel";
@@ -22,11 +21,20 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
     try { await save(s); toast("success", msg.settingsSaved); onClose(); } catch (e) { setErr(errText(e)); }
   };
   return (
-    <Dialog title="Settings" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit}>Save</Button></>}>
-      <div className="tabs" role="tablist">
-        {(["general", "browser", "media", "schedule"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : t === "browser" ? "Browser" : t === "media" ? "Media" : "Scheduler"}</button>)}
-      </div>
+    <Dialog
+      label="Settings"
+      wide
+      head={<>
+        <h1>Settings</h1>
+        <div className="tabs" role="tablist">
+          {(["general", "browser", "media", "schedule"] as const).map((t) => <button type="button" key={t} role="tab" aria-selected={tab === t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>{t === "general" ? "General" : t === "browser" ? "Browser" : t === "media" ? "Media" : "Scheduler"}</button>)}
+        </div>
+      </>}
+      onClose={onClose}
+      actions={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit}>Save</Button></>}
+    >
       {tab === "browser" ? <BrowserTab s={s} set={set} /> : tab === "media" ? <MediaTab s={s} set={set} /> : tab === "schedule" ? <ScheduleTab s={s} set={set} /> : <>
+      <h3>Downloads</h3>
       <div className="field">
         <label htmlFor="s-dir">Download folder</label>
         <div className="with-btn">
@@ -43,6 +51,11 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <label htmlFor="s-act">Simultaneous downloads</label>
         <input id="s-act" type="number" min={1} max={10} value={s.maxActive} onChange={(e) => set("maxActive", Math.max(1, Math.min(10, +e.target.value || 1)))} />
       </div>
+      <div className="field check"><label><input type="checkbox" checked={s.categoryFolders} onChange={(e) => set("categoryFolders", e.target.checked)} /> Sort downloads into folders by type inside the download folder (Video, Music, Documents, Compressed, Programs, Images, Other)</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.autoResume} onChange={(e) => set("autoResume", e.target.checked)} /> Continue unfinished downloads when the app starts</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.keepAwake} onChange={(e) => set("keepAwake", e.target.checked)} /> Keep the computer awake while downloading</label></div>
+      <div className="field check"><label><input type="checkbox" checked={s.verifyFiles} onChange={(e) => set("verifyFiles", e.target.checked)} /> Check finished files (checksum) when one is known</label></div>
+      <h3>App</h3>
       <div className="field">
         <label htmlFor="s-theme">Theme</label>
         <select id="s-theme" value={s.theme} onChange={(e) => set("theme", e.target.value as Settings["theme"])}>
@@ -56,11 +69,12 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         </select>
       </div>
       <div className="field check"><label><input type="checkbox" checked={s.startWithSystem} onChange={(e) => set("startWithSystem", e.target.checked)} /> Start Download Buddy when I sign in (in the tray)</label></div>
-      <div className="field"><label>Windows</label></div>
+      <h3>Windows</h3>
       <div className="field check"><label><input type="checkbox" checked={s.askBeforeDownload} onChange={(e) => set("askBeforeDownload", e.target.checked)} /> Ask me before each download starts (name, size and folder, from the browser and from links added here)</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.showFinishedWindow} onChange={(e) => set("showFinishedWindow", e.target.checked)} /> Show a window when a download finishes</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.finishedSound} disabled={!s.showFinishedWindow} onChange={(e) => set("finishedSound", e.target.checked)} /> Play a sound with it</label></div>
       <div className="field check"><label><input type="checkbox" checked={s.clipboardWatch} onChange={(e) => set("clipboardWatch", e.target.checked)} /> Offer to download a file link when I copy one</label></div>
+      <h3>Network</h3>
       <div className="field">
         <label htmlFor="s-proxy">Proxy</label>
         <select id="s-proxy" value={s.proxyMode} onChange={(e) => set("proxyMode", e.target.value as Settings["proxyMode"])}>
@@ -68,19 +82,6 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         </select>
         {s.proxyMode === "manual" && <input id="s-proxy-url" type="text" aria-label="Proxy address" placeholder="http://host:8080 or socks5://host:1080 (a login can go in front: user:password@host)" value={s.proxyUrl} onChange={(e) => set("proxyUrl", e.target.value)} />}
       </div>
-      <div className="field">
-        <label htmlFor="s-ratio">Torrents: keep uploading until this ratio (0 = don't upload after finishing)</label>
-        <input id="s-ratio" type="number" min={0} max={100} step={0.1} value={s.torrentRatio} onChange={(e) => set("torrentRatio", Math.max(0, +e.target.value || 0))} />
-      </div>
-      <div className="field">
-        <label htmlFor="s-seed">Torrents: stop seeding after (minutes, 0 = no time limit)</label>
-        <input id="s-seed" type="number" min={0} value={s.torrentSeedMinutes} onChange={(e) => set("torrentSeedMinutes", Math.max(0, Math.floor(+e.target.value || 0)))} />
-      </div>
-      <div className="field check"><label><input type="checkbox" checked={s.torrentDht} onChange={(e) => set("torrentDht", e.target.checked)} /> Torrents: find peers without a tracker (DHT)</label></div>
-      <div className="field check"><label><input type="checkbox" checked={s.autoResume} onChange={(e) => set("autoResume", e.target.checked)} /> Continue unfinished downloads when the app starts</label></div>
-      <div className="field check"><label><input type="checkbox" checked={s.keepAwake} onChange={(e) => set("keepAwake", e.target.checked)} /> Keep the computer awake while downloading</label></div>
-      <div className="field check"><label><input type="checkbox" checked={s.verifyFiles} onChange={(e) => set("verifyFiles", e.target.checked)} /> Check finished files (checksum) when one is known</label></div>
-      <div className="field check"><label><input type="checkbox" checked={s.categoryFolders} onChange={(e) => set("categoryFolders", e.target.checked)} /> Sort downloads into folders by type inside the download folder (Video, Music, Documents, Compressed, Programs, Images, Other)</label></div>
       <div className="field">
         <label htmlFor="s-retry">Retries before giving up (0 = never give up)</label>
         <input id="s-retry" type="number" min={0} max={1000} value={s.retryAttempts} onChange={(e) => set("retryAttempts", Math.max(0, +e.target.value || 0))} />
@@ -93,8 +94,18 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <label htmlFor="s-rt">Read timeout (seconds)</label>
         <input id="s-rt" type="number" min={1} max={600} value={s.readTimeoutS} onChange={(e) => set("readTimeoutS", Math.max(1, +e.target.value || 60))} />
       </div>
+      <h3>Torrents</h3>
+      <div className="field">
+        <label htmlFor="s-ratio">Torrents: keep uploading until this ratio (0 = don't upload after finishing)</label>
+        <input id="s-ratio" type="number" min={0} max={100} step={0.1} value={s.torrentRatio} onChange={(e) => set("torrentRatio", Math.max(0, +e.target.value || 0))} />
+      </div>
+      <div className="field">
+        <label htmlFor="s-seed">Torrents: stop seeding after (minutes, 0 = no time limit)</label>
+        <input id="s-seed" type="number" min={0} value={s.torrentSeedMinutes} onChange={(e) => set("torrentSeedMinutes", Math.max(0, Math.floor(+e.target.value || 0)))} />
+      </div>
+      <div className="field check"><label><input type="checkbox" checked={s.torrentDht} onChange={(e) => set("torrentDht", e.target.checked)} /> Torrents: find peers without a tracker (DHT)</label></div>
       </>}
-      {err && <div className="info bad">{err}</div>}
+      {err && <div className="info bad" role="alert">{err}</div>}
     </Dialog>
   );
 }
@@ -104,17 +115,17 @@ function BrowserTab({ s, set }: { s: Settings; set: <K extends keyof Settings>(k
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.checkBrowsers().then(setRows).catch(() => setRows([])); }, []);
   const chip = (r: BrowserRow) =>
-    r.sandboxed ? <span className="chip warn"><TriangleAlert size={12} />Not available for sandboxed browsers</span>
-    : !r.registered ? <span className="chip bad"><TriangleAlert size={12} />Not registered</span>
-    : r.extensionSeen ? <span className="chip ok"><Check size={12} />Ready</span>
-    : <span className="chip warn"><TriangleAlert size={12} />Extension not detected</span>;
+    r.sandboxed ? <span className="chip warn"><TriangleAlert size={14} aria-hidden />Not available for sandboxed browsers</span>
+    : !r.registered ? <span className="chip bad"><TriangleAlert size={14} aria-hidden />Not registered</span>
+    : r.extensionSeen ? <span className="chip ok"><Check size={14} aria-hidden />Ready</span>
+    : <span className="chip warn"><TriangleAlert size={14} aria-hidden />Extension not detected</span>;
   return (
     <>
-      <p className="muted" style={{ margin: 0 }}>Install the Download Buddy extension in your browser to capture downloads automatically.</p>
+      <p className="muted">Install the Download Buddy extension in your browser to capture downloads automatically.</p>
       <div className="browsers">
         {rows == null && <span className="muted">Checking…</span>}
         {rows?.length === 0 && <span className="muted">No supported browser found.</span>}
-        {rows?.map((r) => <div key={r.id} className="brow"><Globe size={16} /><span style={{ flex: 1 }}>{browserName(r.id) === "your browser" ? r.name : r.name}</span>{chip(r)}</div>)}
+        {rows?.map((r) => <div key={r.id} className="brow"><Globe size={18} aria-hidden /><span className="n">{r.name}</span>{chip(r)}</div>)}
       </div>
       <div><Button loading={busy} onClick={async () => { setBusy(true); try { setRows(await api.repairIntegration()); } finally { setBusy(false); } }}>Repair integration</Button></div>
       <div className="field check"><label><input type="checkbox" checked={s.capturePrivate} onChange={(e) => set("capturePrivate", e.target.checked)} /> Also capture downloads from private windows</label></div>

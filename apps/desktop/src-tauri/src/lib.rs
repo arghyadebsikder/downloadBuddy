@@ -190,6 +190,42 @@ async fn add_download(app: TState<'_, App>, req: AddRequest) -> R<String> {
 
 // ---------- video sites ----------
 
+/// Whether a link leads to a video site, from the address alone: its window then opens at once.
+#[tauri::command]
+fn link_class(url: String) -> media::sites::LinkClass {
+    media::sites::classify(&url)
+}
+
+/// Title and picture, to show while `media_resolve` works.
+#[tauri::command]
+async fn media_preview(
+    app: TState<'_, App>,
+    url: String,
+    headers: Option<Vec<(String, String)>>,
+) -> R<media::preview::Preview> {
+    Ok(app
+        .engine
+        .preview(&url, &headers.unwrap_or_default())
+        .await?)
+}
+
+/// Gets yt-dlp started before there is a link for it. Returns at once.
+#[tauri::command]
+async fn media_warm(app: TState<'_, App>) -> R<()> {
+    app.engine.warm_media();
+    Ok(())
+}
+
+/// Bytes free on the drive that holds `dir`.
+#[tauri::command]
+async fn free_space(dir: String) -> Option<u64> {
+    // A network drive that has gone away takes seconds to say so.
+    tauri::async_runtime::spawn_blocking(move || diskspace::free_space(dir.as_ref()))
+        .await
+        .ok()
+        .flatten()
+}
+
 #[tauri::command]
 async fn media_resolve(
     app: TState<'_, App>,
@@ -969,6 +1005,10 @@ pub fn run() {
             show_in_folder,
             get_settings,
             set_settings,
+            link_class,
+            media_preview,
+            media_warm,
+            free_space,
             media_resolve,
             media_add,
             media_add_playlist,

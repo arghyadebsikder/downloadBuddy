@@ -19,7 +19,6 @@ import { AddDialog } from "../components/AddDialog";
 import { FinishedView } from "../components/FinishedView";
 import { SettingsDialog } from "../components/SettingsDialog";
 import { DownloadList } from "../components/DownloadList";
-import { Toolbar } from "../components/Toolbar";
 import { matchesQuery, useDownloads } from "../store";
 import type { DownloadView, Settings } from "../types";
 
@@ -93,10 +92,11 @@ describe("the finished window", () => {
     vi.mocked(api.getSettings).mockResolvedValue(SETTINGS);
     vi.mocked(api.finishedItems).mockResolvedValue([{ id: "7", fileName: "movie.mkv", size: 3 * 1048576, dir: "C:/d/Video", seconds: 30, ok: true, error: null }]);
     render(<FinishedView />);
-    await waitFor(() => expect(screen.getByText("Download complete")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Download finished")).toBeTruthy());
     expect(screen.getByText("movie.mkv")).toBeTruthy();
-    expect(screen.getByText(/MB · took 30 s · .*\/s on average/)).toBeTruthy();
-    fireEvent.click(screen.getByText("Open folder"));
+    expect(screen.getByText(/MB in 30 s, .*\/s on average/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open file" })).toBeTruthy();
+    fireEvent.click(screen.getByText("Show in folder"));
     await waitFor(() => expect(api.showInFolder).toHaveBeenCalledWith("7"));
     expect(api.closeFinished).toHaveBeenCalled();
   });
@@ -127,7 +127,7 @@ describe("the finished window", () => {
     vi.mocked(api.finishedItems).mockResolvedValue(one);
     vi.mocked(api.getSettings).mockResolvedValue(SETTINGS);
     const quiet = render(<FinishedView />);
-    await waitFor(() => expect(screen.getByText("Download complete")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Download finished")).toBeTruthy());
     expect(starts).not.toHaveBeenCalled();
     quiet.unmount();
     vi.mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, finishedSound: true });
@@ -140,7 +140,7 @@ describe("the finished window", () => {
     vi.mocked(api.getSettings).mockResolvedValue(SETTINGS);
     vi.mocked(api.finishedItems).mockResolvedValue([{ id: "1", fileName: "a.zip", size: 10, dir: "C:/d", seconds: 1, ok: true, error: null }]);
     render(<FinishedView />);
-    await waitFor(() => expect(screen.getByText("Download complete")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Download finished")).toBeTruthy());
     fireEvent.click(screen.getByLabelText(/Don't show this window again/));
     fireEvent.click(screen.getByText("Close"));
     await waitFor(() => expect(api.setSettings).toHaveBeenCalledWith({ ...SETTINGS, showFinishedWindow: false }));
@@ -188,9 +188,12 @@ describe("search and clear finished", () => {
   });
 
   it("clears finished downloads from the list but not running ones", async () => {
-    useDownloads.setState({ items: { a: view({ id: "a" }), b: view({ id: "b", state: "downloading", downloaded: 5 }) } });
-    render(<Toolbar onAdd={() => {}} onSettings={() => {}} onAskRemove={() => {}} onDetails={() => {}} />);
-    fireEvent.click(screen.getByLabelText("Clear finished downloads from the list"));
+    // jsdom has no layout: give the virtual list a height so it draws its headings.
+    const size = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    useDownloads.setState({ filter: "all", items: { a: view({ id: "a" }), b: view({ id: "b", state: "downloading", downloaded: 5 }) } });
+    render(<DownloadList onAskRemove={() => {}} onRefresh={() => {}} onDetails={() => {}} />);
+    fireEvent.click(await screen.findByLabelText("Clear finished downloads from the list"));
     await waitFor(() => expect(api.remove).toHaveBeenCalledWith(["a"], false));
+    size.mockRestore();
   });
 });

@@ -115,14 +115,19 @@ under **Settings > Browser pairing** in the Android app.
 
 ## Use
 
-- **A link:** click **Add** and paste it. Several links at once work too.
-- **A video:** paste the page's address, pick a resolution or **Audio only** (M4A or MP3). In the
-  browser, use the **Download** button on the video or in the extension's popup.
-- **Torrents:** paste a magnet link or use **Open .torrent file**.
-- **Schedules, speed limits, proxy:** in **Settings**.
+- **A link:** paste it into the box at the top and press **Download** (on Android, **Paste a
+  link**). Several links at once work too.
+- **A video:** paste the page's address, then pick a resolution or **Sound only** (M4A or MP3). In
+  the browser, use the **Download** button on the video or in the extension's popup.
+- **Torrents:** paste a magnet link, or open a `.torrent` file with Download Buddy. On a computer
+  you can also press **Download** with the box empty and choose **Open .torrent file**.
+- **Speed limit:** at the bottom of the sidebar on a computer (right-click a download to limit just
+  that one), in **Settings** on Android.
+- **Schedules:** in **Settings**, and on a computer so is the proxy.
 
-Before each download a window shows the name, size and folder. Turn it off in Settings (or tick
-"don't ask again") to start downloads at once. The app keeps running in the tray when its window is
+Before a download a window shows the name, size and folder, or a video's qualities (the popup's
+video card, where you have already picked one, starts at once). Turn it off in Settings (or tick
+"don't ask again") to start the browser's downloads at once. The app keeps running in the tray when its window is
 closed and starts with your computer; both can be turned off. There is no automatic update yet:
 watch the Releases page.
 

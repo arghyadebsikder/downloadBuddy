@@ -41,7 +41,7 @@ async function main() {
   // These checks drive the browser itself, so turn the download window off (it has its own unit tests).
   await sw.evaluate(() => chrome.storage.local.get("settings").then((o) => chrome.storage.local.set({ settings: { ...(o.settings ?? {}), askBeforeDownload: false } })));
   const ui = await ctx.newPage();
-  const state = async () => { await ui.goto(`chrome-extension://${EXT_ID}/options.html`); await ui.waitForSelector('[data-testid="conn"]'); return ui.textContent('[data-testid="conn"]'); };
+  const state = async () => { await ui.goto(`chrome-extension://${EXT_ID}/options.html`); await ui.waitForSelector('[data-testid="conn"]'); return ui.getAttribute('[data-testid="conn"]', "data-state"); };
   await until(async () => (await state()) === "app-not-running", 20000, "app-not-running").catch(() => {});
   const s0 = await state();
   check(s0 === "app-not-running", `app stopped: extension says app-not-running (got ${s0})`);
@@ -93,15 +93,15 @@ async function main() {
 
   // the pause switch in the popup
   await ui.goto(`chrome-extension://${EXT_ID}/popup.html`);
-  await ui.waitForSelector("text=Capture downloads");
-  await ui.click("input[type=checkbox]");
-  await ui.waitForSelector("text=Capturing paused");
+  await ui.waitForSelector("text=Catch downloads from this browser");
+  await ui.click('input[role="switch"]');
+  await ui.waitForSelector("text=Paused, resumes in");
   await page.goto(`${SERVER}/page`);
   await link("p", `${SERVER}/file/2000000?seed=61&disposition=paused.zip`);
   const [d2] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), page.click("#p")]);
   check(fileSha(await d2.path()) === sha(2000000, 61) && !fs.existsSync(path.join(ws.dl, "paused.zip")), "capture paused in the popup: the browser downloads it");
-  await ui.click("input[type=checkbox]");
-  await ui.waitForSelector("text=Capture downloads");
+  await ui.click('input[role="switch"]');
+  await ui.waitForSelector("text=Paused, resumes in", { state: "detached" });
 
   // Settings > Browser shows the extension as ready
   await app.click('button[aria-label^="Settings"]');

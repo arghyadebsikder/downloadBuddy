@@ -50,17 +50,18 @@ export function SelectLinksDialog({ batch, onClose }: { batch: AddBatch; onClose
   return (
     <Dialog
       title="Select links to download"
+      wide
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={picked.size === 0} loading={busy} onClick={go}>{`Download ${picked.size} file${picked.size === 1 ? "" : "s"}`}</Button>
         </>
       }
     >
       <div className="chips" role="group" aria-label="Filter by type">
         {CHIPS.map(([k, label]) => (
-          <button key={k} className={clsx("chip", kind === k && "on")} aria-pressed={kind === k} onClick={() => setKind(k)}>{label}{k === "all" ? ` ${rows.length}` : ` ${rows.filter((r) => r.kind === k).length}`}</button>
+          <button type="button" key={k} className={clsx("chip", kind === k && "on")} aria-pressed={kind === k} onClick={() => setKind(k)}>{label}{k === "all" ? ` ${rows.length}` : ` ${rows.filter((r) => r.kind === k).length}`}</button>
         ))}
       </div>
       <div className="field"><input type="text" placeholder="Filter by name or link" aria-label="Filter links" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -70,12 +71,12 @@ export function SelectLinksDialog({ batch, onClose }: { batch: AddBatch; onClose
           <label key={r.url} className="linkrow" role="listitem">
             <input type="checkbox" checked={picked.has(r.url)} onChange={() => toggle(r.url)} />
             <span className="n" title={r.name}>{r.name}</span>
-            <span className="k">{r.kind}</span>
+            <span className="k">{r.kind === "other" ? "" : r.kind}</span>
             <span className="u" title={r.url}>{r.url}</span>
           </label>
         ))}
-        {shown.length > SHOW && <p className="muted" style={{ margin: 8 }}>Showing the first {SHOW}. Use the filter to narrow the list.</p>}
-        {shown.length === 0 && <p className="muted" style={{ margin: 8 }}>No links match.</p>}
+        {shown.length > SHOW && <p className="help" style={{ margin: 8 }}>Showing the first {SHOW}. Use the filter to narrow the list.</p>}
+        {shown.length === 0 && <p className="help" style={{ margin: 8 }}>No links match.</p>}
       </div>
       <div className="field">
         <label htmlFor="sl-dir">Folder</label>
@@ -84,7 +85,7 @@ export function SelectLinksDialog({ batch, onClose }: { batch: AddBatch; onClose
           <Button onClick={async () => { const d = await api.pickFolder(dir); if (d) setDir(d); }}>Browse</Button>
         </div>
       </div>
-      {err && <div className="info bad">{err}</div>}
+      {err && <div className="info bad" role="alert">{err}</div>}
     </Dialog>
   );
 }

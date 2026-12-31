@@ -266,6 +266,27 @@ pub async fn handle(ctx: &Ctx, msg: Value) -> Value {
                 Err(_) => err(&id, "E_NET_TIMEOUT", "Checking the page took too long."),
             }
         }
+        // Title and picture while `media_check` is still working. A page that can't be read is
+        // not an error: the window just shows less.
+        "media_preview" => {
+            let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {
+                return bad(&id, "Malformed video request.");
+            };
+            if let Err(m) = validate(&mut rc) {
+                return bad(&id, &m);
+            }
+            let h = headers_of(
+                rc.cookies.as_deref(),
+                rc.referrer.as_deref(),
+                &rc.user_agent,
+            );
+            let p = ctx.engine.preview(&rc.url, &h).await.unwrap_or_default();
+            ok(
+                &id,
+                json!({ "title": p.title, "uploader": p.uploader, "thumbnail": p.thumbnail,
+                        "class": crate::media::sites::classify(&rc.url) }),
+            )
+        }
         // What the browser's own dialog shows before the person decides: name, size, folder.
         "probe" => {
             let Ok(mut rc) = serde_json::from_value::<RequestContext>(payload) else {

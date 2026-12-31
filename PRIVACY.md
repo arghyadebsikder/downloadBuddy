@@ -6,6 +6,9 @@ you or your downloads is sent to its authors.
 ## What goes over the network
 
 - The sites you download from see your requests, as with a browser.
+- When you paste a link, the app asks that link's own site for the title and picture right away. The
+  browser extension does the same when you open it on a video page of a known video site, with that
+  site's cookies, and never in a private window.
 - Torrents: other peers and trackers see your IP address and which torrent you share. With DHT on
   (Settings), so does the DHT network.
 - yt-dlp, FFmpeg and Deno updates come from GitHub and the FFmpeg build site used for macOS.
