@@ -415,8 +415,14 @@ async fn pause_and_remove_do_not_leave_files() {
             }
         }
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    // The files go once the task has flushed and stopped, which on a slow disk is well after
+    // `Removed`.
+    let left = || std::fs::read_dir(dir.path()).unwrap().count();
+    let end = Instant::now() + Duration::from_secs(20);
+    while left() > 0 && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left(), 0);
     assert!(h.list().await.is_empty());
 }
 
