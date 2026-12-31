@@ -24,7 +24,7 @@ right to download: some sites' terms forbid it, and copyright law applies.
 | Windows on ARM | Built automatically, not yet tried on a device |
 | macOS (Apple chip and Intel) | Built and unit-tested automatically, not yet tried on a Mac |
 | Linux (x64 and ARM64) | Built and unit-tested automatically, not yet tried on a desktop |
-| Android 8 or newer | Tried on an emulator, not yet on a phone |
+| Android 8 or newer | Built automatically; an earlier build was tried on an emulator, none on a phone |
 | Chrome, Edge | Extension available |
 | Brave, Vivaldi, Opera, Chromium | Same extension, not yet tried |
 | Firefox 128 or newer | Extension available |

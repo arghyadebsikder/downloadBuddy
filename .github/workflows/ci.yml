@@ -72,7 +72,7 @@ jobs:
         working-directory: apps/android
         run: |
           set -o pipefail
-          ./gradlew assembleDebug testDebugUnitTest lintDebug 2>&1 | tee gradle.log && exit 0
+          ./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug 2>&1 | tee gradle.log && exit 0
           report=$(grep -E -A6 "^e: |What went wrong|Error:|FAILED" gradle.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error::$report"
           exit 1
