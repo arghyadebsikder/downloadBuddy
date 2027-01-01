@@ -12,6 +12,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { TorrentDialog } from "./components/TorrentDialog";
 import { FinishCountdown } from "./components/FinishCountdown";
 import { Toolbar } from "./components/Toolbar";
+import { UpdateBar, useUpdateCheck } from "./components/UpdateBar";
 import { Button, Dialog, Toasts } from "./components/ui";
 import { browserName, initFromRequest, mediaFromRequest, type AddInit } from "./browsers";
 import { isLink, isTorrent, isTorrentFile } from "./format";
@@ -54,6 +55,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [details, setDetails] = useState<string | null>(null);
   const ready = st.settings != null;
+  useUpdateCheck(st.settings?.checkUpdates ?? false);
 
   useEffect(() => {
     const s = useDownloads.getState();
@@ -136,6 +138,7 @@ export default function App() {
   return (
     <div className="app">
       <Toolbar onAdd={setAdding} onSettings={() => setSettings(true)} />
+      <UpdateBar />
       <div className={clsx("body", open && "with-details")}>
         <Sidebar />
         <main className="main">

@@ -13,6 +13,10 @@ input, select, button, textarea { font: inherit; color: inherit; font-variant-nu
 .muted { color: var(--soft); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* a new version is offered */
+.update-bar { display: flex; align-items: center; gap: 8px; margin: 0 20px 8px; padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--fill); font-size: 14px; }
+.update-bar .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
 /* buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: transparent; font-weight: 600; cursor: pointer; white-space: nowrap; min-width: 0; flex: none; transition: background-color 120ms ease-out; }
 .btn:hover:not(:disabled) { background: var(--mist); }

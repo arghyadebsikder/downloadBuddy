@@ -113,6 +113,18 @@ Browsers installed as Flatpak or Snap packages on Linux may not be able to reach
 Load `download-buddy-extension-<version>-mobile.zip` in the browser, then pair it with the code
 under **Settings > Browser pairing** in the Android app.
 
+### Updates
+
+The desktop app and the Android app look for a new version on the Releases page once a day and
+offer it. Nothing is installed until you press the button. You can also check, or turn this off,
+in **Settings**.
+
+- **Desktop:** press **Update and restart**. Unfinished downloads continue afterwards. A `.deb` or
+  `.rpm` install asks for your password.
+- **Android:** press **Update**, and when Android asks, allow Download Buddy to install apps.
+- **Browser extensions** installed by hand do not update themselves: load the new zip from the
+  release. An extension installed from a browser's add-on store is updated by the browser.
+
 ## Use
 
 - **A link:** paste it into the box at the top and press **Download** (on Android, **Paste a
@@ -128,8 +140,7 @@ under **Settings > Browser pairing** in the Android app.
 Before a download a window shows the name, size and folder, or a video's qualities (the popup's
 video card, where you have already picked one, starts at once). Turn it off in Settings (or tick
 "don't ask again") to start the browser's downloads at once. The app keeps running in the tray when its window is
-closed and starts with your computer; both can be turned off. There is no automatic update yet:
-watch the Releases page.
+closed and starts with your computer; both can be turned off.
 
 From a terminal (`buddy-cli`, built from source):
 

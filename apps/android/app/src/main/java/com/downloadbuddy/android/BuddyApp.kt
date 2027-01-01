@@ -26,6 +26,7 @@ class BuddyApp : Application() {
     lateinit var repo: Repository
     lateinit var publisher: Publisher
     lateinit var constraints: Constraints
+    lateinit var updates: Updates
     var gateway: Gateway? = null
     private lateinit var engine: Deferred<BuddyEngine>
 
@@ -48,6 +49,7 @@ class BuddyApp : Application() {
         repo = Repository(this)
         publisher = Publisher(this)
         constraints = Constraints(this)
+        updates = Updates(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 started++

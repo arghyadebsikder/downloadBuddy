@@ -1,6 +1,10 @@
 # Installers for Windows, macOS and Linux and the browser extensions. Each run keeps them under
 # "Artifacts" on its page. Pushing a tag such as v1.0.0 also collects them into a DRAFT release,
 # which nobody else sees until you press "Publish release". Free on public repositories.
+#
+# Installed apps update themselves from published releases. That needs the signing key that
+# scripts/setup-update-key.ps1 makes, saved as the repository secret TAURI_SIGNING_PRIVATE_KEY.
+# A tag build without it fails, so that no version goes out that can never be updated.
 name: release
 on:
   workflow_dispatch:
@@ -17,8 +21,8 @@ jobs:
         include:
           - { os: windows-latest, name: windows-x64, bundles: nsis }
           - { os: windows-11-arm, name: windows-arm64, bundles: nsis }
-          - { os: macos-latest, name: macos-apple-silicon, bundles: "app,dmg" }
-          - { os: macos-15-intel, name: macos-intel, bundles: "app,dmg" }
+          - { os: macos-latest, name: macos-apple-silicon, bundles: "app,dmg", mac: aarch64 }
+          - { os: macos-15-intel, name: macos-intel, bundles: "app,dmg", mac: x64 }
           - { os: ubuntu-22.04, name: linux-x64, bundles: "deb,rpm,appimage" }
           - { os: ubuntu-22.04-arm, name: linux-arm64, bundles: "deb,rpm,appimage" }
     runs-on: ${{ matrix.os }}
@@ -31,14 +35,34 @@ jobs:
         with: { node-version: 22, cache: pnpm, cache-dependency-path: apps/desktop/pnpm-lock.yaml }
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils
+      # Before the build, so that no package's install script sees the signing key.
+      - run: pnpm install
+        working-directory: apps/desktop
       # The last lines of a failed build are shown on the run's page.
       - name: Build the installers
         shell: bash
         working-directory: apps/desktop
         run: |
-          pnpm install
+          extra=""
+          has_key=$(node -p 'require("./src-tauri/tauri.conf.json").plugins.updater.pubkey ? "yes" : "no"')
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ "$has_key" = yes ]; then
+            extra="--config src-tauri/tauri.update.conf.json"
+            echo "::notice::Updates are signed with the project's key."
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::No update signing key: run scripts/setup-update-key.ps1, then tag again."
+            exit 1
+          elif [ "$has_key" = no ]; then
+            # A rehearsal of the signing with a key that is thrown away. These builds are given
+            # nowhere to look, so they never check for updates.
+            pnpm tauri signer generate --ci -p "" -w "$RUNNER_TEMP/throwaway.key" > /dev/null
+            export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+            printf '{"plugins":{"updater":{"pubkey":"%s","endpoints":[]}}}' "$(cat "$RUNNER_TEMP/throwaway.key.pub")" > src-tauri/tauri.rehearsal.conf.json
+            extra="--config src-tauri/tauri.update.conf.json --config src-tauri/tauri.rehearsal.conf.json"
+          else
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: these builds are not signed for updates."
+          fi
           for attempt in 1 2 3; do
-            pnpm bundle --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/bundle.log" && exit 0
+            pnpm bundle --bundles ${{ matrix.bundles }} $extra 2>&1 | tee "$RUNNER_TEMP/bundle.log" && exit 0
             # GitHub's Macs sometimes can't eject the disk image they just made: try that again.
             grep -q bundle_dmg.sh "$RUNNER_TEMP/bundle.log" || break
             for d in /Volumes/dmg.*; do [ -d "$d" ] && hdiutil detach "$d" -force || true; done
@@ -50,6 +74,18 @@ jobs:
           # There is no Apple developer certificate: sign for "this build only", which Apple
           # Silicon needs before it will run a program at all.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # Both Macs call their update "Download Buddy.app.tar.gz": the release needs two names.
+      - name: Name the Mac update by its chip
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd target/release/bundle/macos
+          for f in *.app.tar.gz*; do
+            [ -e "$f" ] || continue
+            mv "$f" "Download Buddy_${{ matrix.mac }}.app.tar.gz${f##*.app.tar.gz}"
+          done
       # The installers must carry working copies of the helper programs.
       - name: Check the packed helper programs
         shell: bash
@@ -79,6 +115,8 @@ jobs:
             target/release/bundle/deb/*.deb
             target/release/bundle/rpm/*.rpm
             target/release/bundle/appimage/*.AppImage
+            target/release/bundle/macos/*.app.tar.gz
+            target/release/bundle/*/*.sig
 
   extensions:
     runs-on: ubuntu-latest
@@ -119,27 +157,52 @@ jobs:
             apps/extension/.output/*-mobile.zip
             apps/extension/.output/*.xpi
 
+  # Puts the files together and writes latest.json, the list installed apps read.
+  collect:
+    needs: [installers, extensions]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: artifacts }
+      - name: Collect the files
+        run: |
+          version=$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')
+          tag=""
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+            [ "$tag" = "v$version" ] || { echo "::error::Tag $tag does not match version $version."; exit 1; }
+            grep -q "versionName = \"$version\"" apps/android/app/build.gradle.kts \
+              || { echo "::error::The Android app's versionName is not $version."; exit 1; }
+          fi
+          mkdir out
+          # GitHub turns spaces in file names into dots: do it first, so the checksums match.
+          find artifacts -type f | while read -r f; do
+            name=$(basename "$f"); cp "$f" "out/${name// /.}"
+          done
+          node scripts/make-update-manifest.mjs out "$version" "$GITHUB_REPOSITORY" "$tag"
+          # The signatures are inside latest.json.
+          rm -f out/*.sig
+          (cd out && sha256sum -- * > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: download-buddy-release
+          if-no-files-found: error
+          path: out/*
+
   draft-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [installers, extensions]
+    needs: collect
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { path: artifacts }
+        with: { name: download-buddy-release, path: out }
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')
-          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match version $version."; exit 1; }
-          mkdir out
-          # GitHub turns spaces in file names into dots: do it first, so the checksums match.
-          find artifacts -type f | while read -r f; do
-            name=$(basename "$f"); cp "$f" "out/${name// /.}"
-          done
-          (cd out && sha256sum -- * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag \
-            --title "Download Buddy $version" --notes-file .github/release-notes.md
+            --title "Download Buddy ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

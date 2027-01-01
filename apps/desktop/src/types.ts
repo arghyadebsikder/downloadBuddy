@@ -133,6 +133,13 @@ export interface Settings {
   torrentSeedMinutes: number;
   schedules: Schedule[];
   startWithSystem: boolean;
+  checkUpdates: boolean;
+}
+
+/** A newer release than the version that is running. */
+export interface UpdateInfo {
+  version: string;
+  current: string;
 }
 
 export type FinishAction = "nothing" | "quit" | "sleep" | "shutdown";

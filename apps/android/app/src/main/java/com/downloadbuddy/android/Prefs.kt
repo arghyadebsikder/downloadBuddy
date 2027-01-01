@@ -36,6 +36,11 @@ class Prefs(context: Context) {
         get() = p.getLong("ytdlpChecked", 0)
         set(v) = p.edit { putLong("ytdlpChecked", v) }
 
+    /** When we last learned there was no newer version of the app. */
+    var updateChecked: Long
+        get() = p.getLong("updateChecked", 0)
+        set(v) = p.edit { putLong("updateChecked", v) }
+
     // ----- Wi-Fi only for single downloads -----
 
     var wifiIds: Set<String>

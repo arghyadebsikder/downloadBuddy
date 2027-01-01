@@ -58,6 +58,8 @@ pub struct Config {
     pub schedules: Vec<crate::schedule::Schedule>,
     /// Desktop: start (in the tray) when the user signs in.
     pub start_with_system: bool,
+    /// Ask GitHub once a day whether a newer version of the app has been released.
+    pub check_updates: bool,
     /// Folder for downloads.json / settings. None = nothing is saved (tests, CLI).
     #[serde(skip)]
     pub data_dir: Option<PathBuf>,
@@ -129,6 +131,7 @@ impl Default for Config {
             torrent_dht: true,
             schedules: vec![],
             start_with_system: true,
+            check_updates: true,
             data_dir: None,
             ffmpeg_path: None,
             ffmpeg_env: vec![],

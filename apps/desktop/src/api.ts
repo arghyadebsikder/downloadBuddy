@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Finished, AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, LinkClass, MediaSpec, Preview, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction } from "./types";
+import type { Finished, AddBatch, AddRequest, BrowserRow, DownloadDetails, DownloadView, LinkClass, MediaSpec, Preview, ProbeInfo, ProgressItem, RefreshOutcome, RequestContext, Resolution, Settings, StreamSpec, ToolStatus, TorrentInfo, FinishAction, UpdateInfo } from "./types";
 
 export const api = {
   probeUrl: (url: string, dir?: string, headers?: [string, string][]) => invoke<ProbeInfo>("probe_url", { url, dir, headers }),
@@ -39,6 +39,8 @@ export const api = {
   cancelFinish: () => invoke<void>("cancel_finish"),
   finishedItems: () => invoke<Finished[]>("finished_items"),
   closeFinished: () => invoke<void>("close_finished"),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   pickTorrentFile: async () => (await open({ filters: [{ name: "Torrent files", extensions: ["torrent"] }] })) as string | null,
   pickFolder: async (defaultPath?: string) => (await open({ directory: true, defaultPath })) as string | null,
 };
@@ -92,5 +94,7 @@ export interface ToolEvent {
   finished?: boolean;
   error?: string | null;
 }
+
+export const onUpdateProgress = (f: (e: { done: number; total: number | null }) => void) => listen<{ done: number; total: number | null }>("buddy://update", (e) => f(e.payload));
 
 export const onToolProgress = (f: (e: ToolEvent) => void) => listen<ToolEvent>("buddy://tools", (e) => f(e.payload));

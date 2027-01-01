@@ -47,7 +47,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.downloadbuddy.android.BuildConfig
 import com.downloadbuddy.android.PLAYLIST_PRESETS
 import com.downloadbuddy.android.PublishPaths
 import com.downloadbuddy.android.R
@@ -203,7 +202,8 @@ fun SettingsScreen(onBack: () -> Unit, onPairing: () -> Unit) {
 
             Group(R.string.group_about) {
                 Column(Modifier.padding(vertical = 8.dp)) {
-                    Text(stringResource(R.string.version, BuildConfig.VERSION_NAME))
+                    Toggle(R.string.app_update_daily, c.optBoolean("checkUpdates", true)) { change("checkUpdates", it) }
+                    UpdateSettings()
                     Note(stringResource(R.string.open_source))
                 }
             }

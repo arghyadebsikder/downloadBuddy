@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val app = application as BuddyApp
+        app.updates.checkIfDue()
         app.scope.launch(Dispatchers.Main) {
             app.io { }
             if (app.repo.busy) Transfers.ensure(app)
