@@ -143,7 +143,8 @@ jobs:
       - name: Build two installers
         shell: bash
         run: |
-          set -o pipefail
+          # Not "( set -e ... ) && exit 0": bash ignores set -e there, and a failed build passes.
+          set +e -o pipefail
           (
             set -e
             mkdir -p work/update
@@ -162,7 +163,8 @@ jobs:
             cd ../..
             cargo build --release -p test-server
             cd apps/extension && pnpm install
-          ) 2>&1 | tee build.log && exit 0
+          ) 2>&1 | tee build.log
+          [ $? = 0 ] && exit 0
           echo "::error::$(tail -n 20 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit 1
       - name: Open the app's debugging port

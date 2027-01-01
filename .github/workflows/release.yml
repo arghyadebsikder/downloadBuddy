@@ -47,6 +47,7 @@ jobs:
           has_key=$(node -p 'require("./src-tauri/tauri.conf.json").plugins.updater.pubkey ? "yes" : "no"')
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ "$has_key" = yes ]; then
             extra="--config src-tauri/tauri.update.conf.json"
+            echo "::notice::Updates are signed with the project's key."
           elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "::error::No update signing key: run scripts/setup-update-key.ps1, then tag again."
             exit 1
@@ -57,6 +58,8 @@ jobs:
             export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
             printf '{"plugins":{"updater":{"pubkey":"%s","endpoints":[]}}}' "$(cat "$RUNNER_TEMP/throwaway.key.pub")" > src-tauri/tauri.rehearsal.conf.json
             extra="--config src-tauri/tauri.update.conf.json --config src-tauri/tauri.rehearsal.conf.json"
+          else
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: these builds are not signed for updates."
           fi
           for attempt in 1 2 3; do
             pnpm bundle --bundles ${{ matrix.bundles }} $extra 2>&1 | tee "$RUNNER_TEMP/bundle.log" && exit 0
