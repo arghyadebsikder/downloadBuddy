@@ -42,7 +42,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgxMTFERUUwRkY0NjY2N0MKUldSOFprYi80TjRSZ1JGSGYyaVJQc2N2UGpQaERva3I3YnZDSnB2aStHUC9pODM0eXRMWm1Bd00K",
       "requireSignedVersion": true,
       "endpoints": ["https://github.com/arghyadebsikder/downloadBuddy/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
